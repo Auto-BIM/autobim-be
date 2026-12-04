@@ -60,8 +60,11 @@ def _fail(store: JobStore, job_id: str, code: str, message: str) -> None:
 
 async def run_job_background(store: JobStore, job_id: str, models: Models, settings: Settings) -> None:
     """Queue without borrowing API thread tokens; bound job workers independently."""
+    record = store.get(job_id)
+    regeneration = record is not None and record.base_plan is not None
     await anyio.to_thread.run_sync(
-        run_job, store, job_id, models, settings, perf_counter(), limiter=store.runner_limiter,
+        run_job, store, job_id, models, settings, perf_counter(),
+        limiter=store.supplement_limiter if regeneration else store.runner_limiter,
     )
 
 
