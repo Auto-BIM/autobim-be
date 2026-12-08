@@ -498,3 +498,42 @@ def test_many_queued_uploads_leave_api_threads_available(settings, png_bytes, fa
             limiter.total_tokens = previous
 
     asyncio.run(scenario())
+
+
+def test_supplement_does_not_wait_behind_queued_recognition(settings, png_bytes, monkeypatch):
+    import httpx
+
+    from app.main import create_app
+
+    app = create_app(settings)
+    store = app.state.store
+    release = threading.Event()
+    original = runner._recognise
+
+    def blocked(*args):
+        assert release.wait(15)
+        return original(*args)
+
+    async def scenario():
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+            upload = {"file": ("plan.png", png_bytes, "image/png")}
+            done = (await client.post("/api/jobs", files=upload)).json()["id"]
+            assert store.get(done).job.status == JobStatus.succeeded
+            monkeypatch.setattr(runner, "_recognise", blocked)
+            tasks = [asyncio.create_task(client.post("/api/jobs", files=upload)) for _ in range(4)]
+            try:
+                while store.runner_limiter.statistics().tasks_waiting < 2:
+                    await asyncio.sleep(0)
+                # ASGITransport returns only after the background task has finished.
+                response = await asyncio.wait_for(
+                    client.post(f"/api/jobs/{done}/supplement", json={}), 5
+                )
+                assert response.status_code == 202
+                job = store.get(done).job
+                assert job.status == JobStatus.succeeded and job.result_revision == 1
+                assert not any(task.done() for task in tasks)
+            finally:
+                release.set()
+                await asyncio.gather(*tasks, return_exceptions=True)
+
+    asyncio.run(asyncio.wait_for(scenario(), 30))
