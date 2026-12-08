@@ -28,6 +28,7 @@ def upgrade() -> None:
         sa.Column("created_at", UTCDateTime(), nullable=False),
         sa.Column("last_login_at", UTCDateTime(), nullable=True),
         sa.Column("token_version", sa.Integer(), nullable=False),
+        sqlite_autoincrement=True,  # never reuse ids: tokens carry the id
     )
     op.create_table(
         "drawings",

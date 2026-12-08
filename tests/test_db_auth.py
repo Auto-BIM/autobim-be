@@ -280,3 +280,52 @@ def test_failed_commit_removes_file(session, tmp_path, user, monkeypatch):
     with pytest.raises(RuntimeError):
         _save(session, tmp_path, user)
     assert not [p for p in (tmp_path / str(user.id)).iterdir()]
+
+
+# --- review regressions ----------------------------------------------------------------------
+
+
+def test_batch_migration_keeps_child_rows(tmp_path):
+    """Recreating users in batch mode must not cascade-delete drawings (FKs off while migrating)."""
+    import shutil
+
+    from alembic import command
+
+    from app.db.migrate import MIGRATIONS_DIR, alembic_config
+
+    scripts = tmp_path / "migrations"
+    shutil.copytree(MIGRATIONS_DIR, scripts, ignore=shutil.ignore_patterns("__pycache__"))
+    (scripts / "versions" / "0002_test.py").write_text(
+        "import sqlalchemy as sa\nfrom alembic import op\n"
+        "revision = '0002'\ndown_revision = '0001'\nbranch_labels = None\ndepends_on = None\n"
+        "def upgrade():\n"
+        "    with op.batch_alter_table('users', recreate='always') as batch:\n"
+        "        batch.alter_column('name', type_=sa.String(200))\n"
+        "def downgrade():\n    pass\n"
+    )
+    url = f"sqlite:///{tmp_path / 'db.sqlite'}"
+    config = alembic_config(url)
+    config.set_main_option("script_location", str(scripts))
+    command.upgrade(config, "0001")
+    engine = make_engine(url)
+    with make_sessionmaker(engine)() as session:
+        user = accounts.create_user(session, "keeper", "long enough", "n")
+        _save(session, tmp_path / "drawings", user)
+    command.upgrade(config, "0002")
+    with engine.connect() as conn:
+        assert conn.exec_driver_sql("SELECT count(*) FROM drawings").scalar() == 1
+        assert conn.exec_driver_sql("PRAGMA foreign_key_check").fetchall() == []
+    engine.dispose()
+
+
+def test_user_ids_are_never_reused(session):
+    """A deleted user's token must not authenticate whoever gets the next id."""
+    old = accounts.create_user(session, "first_user", "long enough", "n")
+    token, _ = issue_token(old.id, old.token_version, SECRET, 60)
+    old_id = old.id
+    session.delete(old)
+    session.commit()
+    new = accounts.create_user(session, "second_user", "long enough", "n")
+    assert new.id != old_id
+    with pytest.raises(InvalidToken):
+        accounts.user_for_token(session, token, SECRET)
