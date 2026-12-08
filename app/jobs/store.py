@@ -57,6 +57,9 @@ class JobStore:
         # Waiting jobs use async capacity acquisition, independent of the API thread pool.
         # One extra worker permits export and the next recognition to overlap.
         self.runner_limiter = anyio.CapacityLimiter(self.settings.max_concurrent + 1)
+        # Regeneration skips recognition, so it must not queue behind uploads.
+        # shortcut: supplements run one at a time; #4 (queue/worker split) replaces this.
+        self.supplement_limiter = anyio.CapacityLimiter(1)
         self.cleanup()
 
     def cleanup(self) -> None:
