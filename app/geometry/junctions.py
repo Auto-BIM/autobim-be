@@ -1,7 +1,10 @@
 """Wall junctions (design.md §5): how far each wall end is extended (+) or trimmed (-), and where
 other walls rest on a wall.
 
-A junction is a wall end whose centerline point lies on another wall's centerline (1 mm).
+A junction is a wall end whose centerline point lies on another wall's centerline (1 mm), after
+the end snap: an end off by up to half the thinner wall's thickness (L, end to end) or half the other
+wall's thickness (T, end to centerline) is moved onto the junction first (_snap_ends), except where
+3+ walls end near one point (_crowded).
 Deterministic: walls are ordered by thickness (thick first), then ID length, then ID (w2 < w10).
 "Within 1 mm" is always the straight-line distance: between two ends, and from an end to a centerline.
 - End on the interior of another wall (T, +): trimmed until it no longer overlaps that wall.
@@ -33,11 +36,12 @@ from __future__ import annotations
 
 import math
 
-from app.schemas.plan import Wall
+from app.schemas.plan import Point2D, Wall
 
 TOL = 1.0  # mm
 MIN_LEN = 1.0  # mm
 _PARALLEL = 0.01  # |sin| below this (~0.6°) a wall pointing the same way is 'folded back'
+_SNAP_SIN = 0.8  # end snap only for nearly perpendicular joints (~53..127 degrees)
 _MAX_GROW = 3.0  # acute corners: the master's extension is capped at this many thicknesses
 
 
@@ -61,6 +65,124 @@ def _touches(p: tuple[float, float], w: Wall, tol: float | None = None) -> bool:
 def _angle(d: tuple[float, float], master_dir: tuple[float, float]) -> tuple[float, float]:
     """(sin, cos) of the angle between two outward directions; sin >= 0."""
     return abs(d[0] * master_dir[1] - d[1] * master_dir[0]), d[0] * master_dir[0] + d[1] * master_dir[1]
+
+
+def _outward(w: Wall, i: int) -> tuple[float, float]:
+    ux, uy = unit(w)
+    return (ux, uy) if i == 0 else (-ux, -uy)
+
+
+def _seg_dist(p, w: Wall) -> float:
+    """Straight-line distance from p to w's centerline segment."""
+    ux, uy = unit(w)
+    dx, dy = p[0] - w.start.x, p[1] - w.start.y
+    s = min(max(dx * ux + dy * uy, 0.0), w.length)
+    return math.hypot(dx - ux * s, dy - uy * s)
+
+
+def _line_hit(p, u, q, v):
+    """Intersection of the lines p + u*s and q + v*t as (s, t); None unless nearly perpendicular."""
+    sin = u[0] * v[1] - u[1] * v[0]
+    if abs(sin) < _SNAP_SIN:
+        return None
+    dx, dy = q[0] - p[0], q[1] - p[1]
+    return (dx * v[1] - dy * v[0]) / sin, (dx * u[1] - dy * u[0]) / sin
+
+
+def _crowded(walls: list[Wall]) -> set[tuple[str, int]]:
+    """Ends at a node where 3+ walls end: chains of ends within max(TOL, thicker wall's thickness)."""
+    left = [(w, i, p) for w in walls for i, p in enumerate(((w.start.x, w.start.y), (w.end.x, w.end.y)))]
+    out: set[tuple[str, int]] = set()
+    while left:
+        group = [left.pop()]
+        for a, _, p in group:  # grows while iterating: connected ends join the group
+            near = [e for e in left if math.dist(p, e[2]) <= max(TOL, a.thickness, e[0].thickness)]
+            group += near
+            left = [e for e in left if e not in near]
+        if len({w.id for w, _, _ in group}) >= 3:
+            out |= {(w.id, i) for w, i, _ in group}
+    return out
+
+
+def _snap_ends(walls: list[Wall]):
+    """(snapped walls, moves). moves: wall ID -> [start, end] amount the snapped wall is longer by at
+    that end (negative: shorter). The plan's walls are untouched; only copies get their ends moved.
+
+    An end that is off by up to half the thinner wall's thickness is moved along its own line,
+    only where the two walls are nearly perpendicular (|sin| >= 0.8, ~53..127 degrees).
+    L: an end within max(TOL, thinner/2) of another wall's end -> both go to the intersection of the
+    two centerlines. T: otherwise an end within max(TOL, other/2) of another wall's centerline ->
+    onto that centerline (the other wall's end within TOL of that point follows; if the point lies
+    past the other wall's end, that end follows too, giving an exact L). Moves longer than that
+    radius or half the wall are refused, and a wall is never folded to less than half its length.
+    Where 3+ walls end near one point (_crowded) no end is moved: snapping them pairwise overlapped
+    more than not snapping. Those, oblique and nearly straight joints keep the TOL rule unchanged."""
+    ordered = sorted(walls, key=_key)
+    pts = {w.id: [(w.start.x, w.start.y), (w.end.x, w.end.y)] for w in ordered}
+    moved = {w.id: [0.0, 0.0] for w in ordered}
+    done = _crowded(ordered)  # ends that must not move
+
+    def shift(w: Wall, i: int, n) -> float | None:
+        """Growth of wall w when end i moves along its line to node n; None if more than half the wall or it would fold."""
+        d = _outward(w, i)
+        o = (pts[w.id][i][0] - n[0]) * d[0] + (pts[w.id][i][1] - n[1]) * d[1]
+        other = pts[w.id][1 - i]
+        return o if abs(o) <= w.length / 2 and math.dist(n, other) >= w.length / 2 else None  # never fold the wall into a point
+
+    def put(w: Wall, i: int, n) -> bool:
+        o = shift(w, i, n)
+        if o is not None:
+            moved[w.id][i], pts[w.id][i] = o, n
+            done.add((w.id, i))
+        return o is not None
+
+    for w in ordered:
+        for i in (0, 1):
+            if (w.id, i) in done:
+                continue
+            p = pts[w.id][i]
+            u = unit(w)
+            ends = sorted(((math.dist(p, pts[b.id][j]), b, j) for b in ordered if b.id != w.id
+                          for j in (0, 1) if (b.id, j) not in done and
+                          math.dist(p, pts[b.id][j]) <= max(TOL, min(w.thickness, b.thickness) / 2)),
+                          key=lambda e: e[0])
+            for dist, b, j in ends:  # L: both ends to the intersection of the two centerlines
+                hit = _line_hit((w.start.x, w.start.y), u, (b.start.x, b.start.y), unit(b))
+                if hit is None:
+                    continue
+                n = (w.start.x + u[0] * hit[0], w.start.y + u[1] * hit[0])
+                r = max(TOL, min(w.thickness, b.thickness) / 2)
+                if (math.dist(p, n) <= r and math.dist(pts[b.id][j], n) <= r and shift(b, j, n) is not None
+                        and put(w, i, n) and put(b, j, n)):
+                    break
+            else:
+                ts = sorted(((_seg_dist(p, b), b) for b in ordered if b.id != w.id), key=lambda e: e[0])
+                for dist, b in ts:  # T: w's end onto b's centerline
+                    if dist > max(TOL, b.thickness / 2):
+                        break
+                    hit = _line_hit((w.start.x, w.start.y), u, (b.start.x, b.start.y), unit(b))
+                    slack = max(TOL, w.thickness / 2)  # near b's end the intersection may lie just past it
+                    if hit is None or not -slack <= hit[1] <= b.length + slack:
+                        continue
+                    n = (w.start.x + u[0] * hit[0], w.start.y + u[1] * hit[0])
+                    if math.dist(p, n) > max(TOL, b.thickness / 2):
+                        continue
+                    if not 0 <= hit[1] <= b.length:  # past b's end: b's end follows (exact L), else no snap
+                        k = 0 if hit[1] < 0 else 1
+                        if (b.id, k) in done or shift(b, k, n) is None:
+                            continue
+                        if put(w, i, n):
+                            put(b, k, n)
+                            break
+                        continue
+                    if put(w, i, n):
+                        for k in (0, 1):  # n is on b's line: b's end within TOL follows
+                            if (b.id, k) not in done and math.dist(pts[b.id][k], n) <= TOL:
+                                put(b, k, n)
+                        break
+    snapped = [w.model_copy(update={"start": Point2D(x=pts[w.id][0][0], y=pts[w.id][0][1]),
+                                    "end": Point2D(x=pts[w.id][1][0], y=pts[w.id][1][1])}) for w in walls]
+    return snapped, moved
 
 
 def _clear(d, t, axis, rect_t, lo, hi):
@@ -102,6 +224,23 @@ class Zones(list):
 
 
 def wall_junctions(
+    walls: list[Wall],
+) -> tuple[dict[str, tuple[float, float]], dict[str, list[tuple[float, float]]]]:
+    """Same result as before, in the plan's own wall coordinates; ends that are off by up to half a
+    wall thickness are snapped first (see _snap_ends). plan.json is not changed."""
+    snapped, moved = _snap_ends(walls)
+    ext, zones = _junctions(snapped)
+
+    def back(k, spans):  # snapped wall-local s -> the plan wall's s
+        return [(a - moved[k][0], b - moved[k][0]) for a, b in spans]
+
+    return (
+        {k: (e0 + moved[k][0], e1 + moved[k][1]) for k, (e0, e1) in ext.items()},
+        {k: Zones(back(k, v), back(k, v.cuts)) for k, v in zones.items()},
+    )
+
+
+def _junctions(
     walls: list[Wall],
 ) -> tuple[dict[str, tuple[float, float]], dict[str, list[tuple[float, float]]]]:
     """(extensions, zones). Extensions: wall ID -> (extension at start, at end) in mm along the
@@ -229,7 +368,7 @@ def wall_crossings(
     centerlines meet in the interior of both empty the lower-priority wall over the higher one's
     strip: |s - s*| <= (t_hi/2 + t_lo/2 |cos|) / |sin|. Pairs with an end within
     max(TOL, thickness / 2) of the other's centerline are skipped: touching ends are
-    `wall_junctions`' job, ends buried in the strip are issue #22. Zones: the matching interval
+    `wall_junctions`' job, ends buried in the strip are left to the end snap. Zones: the matching interval
     on the higher wall, where its openings must not cut (the other wall rests there). A wall a
     single crossing would empty entirely is left alone."""
     ordered = sorted(walls, key=_key)
