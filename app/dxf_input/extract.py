@@ -162,7 +162,8 @@ def _vectors(segs):
     """선분 목록 → (시작점, 끝점, 길이) 배열. 선 하나를 나머지 전부와 한 번에 비교하는 데 쓴다."""
     p = np.array([s[0] for s in segs], float).reshape(-1, 2)
     q = np.array([s[1] for s in segs], float).reshape(-1, 2)
-    return p, q, np.hypot(*(q - p).T)
+    # 길이는 math.dist로 잰다. np.hypot은 마지막 자리가 달라 임계값 경계의 판정이 바뀔 수 있다
+    return p, q, np.array([math.dist(s[0], s[1]) for s in segs], float)
 
 
 def _joinable(a, b, n, c, d, m):
@@ -192,15 +193,15 @@ def _join_collinear(segs):
     p, q, length = _vectors(segs)
     alive = length > 0  # 길이 0인 선은 비교하지 않고 그대로 둔다
     keep = np.ones(len(segs), bool)
+    pending = []  # 되돌아가느라 미룬 선. 그 사이의 선은 이미 끝났으므로 다시 보지 않는다
     i = 0
     while i < len(segs):
-        if not alive[i]:
-            i += 1
-            continue
-        ok, tc, td = _joinable(p[i], q[i], length[i], p[i + 1 :], q[i + 1 :], length[i + 1 :])
-        hit = np.flatnonzero(ok & alive[i + 1 :])
-        if not hit.size:
-            i += 1
+        hit = ()
+        if alive[i]:
+            ok, tc, td = _joinable(p[i], q[i], length[i], p[i + 1 :], q[i + 1 :], length[i + 1 :])
+            hit = np.flatnonzero(ok & alive[i + 1 :])
+        if not len(hit):
+            i = pending.pop() if pending else i + 1
             continue
         k, j = int(hit[0]), i + 1 + int(hit[0])
         a, u = p[i], (q[i] - p[i]) / length[i]
@@ -211,6 +212,7 @@ def _join_collinear(segs):
         earlier = np.flatnonzero(alive[:i])
         back = earlier[_joinable(p[earlier], q[earlier], length[earlier], p[i], q[i], length[i])[0]]
         if back.size:
+            pending.append(i)
             i = int(back[0])
     return [tuple(x) for x, kept in zip(segs, keep) if kept]
 
@@ -225,11 +227,12 @@ def _pair_double_lines(segs):
     for i in np.flatnonzero(length > 0).tolist():
         a, u, li = p[i], unit[i], length[i]
         v, lj = unit[i + 1 :], length[i + 1 :]
-        flip = (v @ u < 0)[:, None]  # 같은 방향으로 맞춘다
+        flip = (v[:, 0] * u[0] + v[:, 1] * u[1] < 0)[:, None]  # 같은 방향으로 맞춘다
         c = np.where(flip, q[i + 1 :], p[i + 1 :]) - a
         d = np.where(flip, p[i + 1 :], q[i + 1 :]) - a
         side = c[:, 1] * u[0] - c[:, 0] * u[1]  # i번 선 기준 j번 선의 부호 있는 거리
-        sc, sd = c @ u, d @ u
+        # 행렬곱(c @ u)은 같은 행도 행 수에 따라 마지막 자리가 달라져 쓰지 않는다
+        sc, sd = c[:, 0] * u[0] + c[:, 1] * u[1], d[:, 0] * u[0] + d[:, 1] * u[1]
         overlap = np.minimum(li, sd) - np.maximum(0.0, sc)
         hit = np.flatnonzero(
             (lj > 0)

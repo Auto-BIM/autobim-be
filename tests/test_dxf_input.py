@@ -9,6 +9,7 @@ import pytest
 from app.dxf_input import reader
 from app.dxf_input.classify import classify
 from app.dxf_input.entities import Entity
+from app.dxf_input.extract import _join_collinear, _pair_double_lines
 from app.dxf_input.reader import dxf_to_plan
 from app.recognition.pipeline import RecognitionError
 from app.schemas.plan import Plan, ReviewReason
@@ -298,6 +299,27 @@ def test_large_drawing_of_lines_broken_at_junctions_is_fast():
     plan = dxf_to_plan(data)
     assert time.perf_counter() - started < 15  # was about a minute before; a few seconds at most now
     assert len(plan.walls) == 2 * (n + 1)
+
+
+def test_tilted_lines_that_grow_backwards_are_joined_quickly():
+    # a fragment extends the tilted line towards an earlier one, so joining has to step back
+    rows = 600
+    anchors = [((0, r * 1000), (100, r * 1000), 1.0) for r in range(rows)]
+    unrelated = [((5000 + k * 500, 0), (5000 + k * 500, 100), 1.0) for k in range(rows)]
+    tails = [seg for r in range(rows) for seg in (
+        ((500, r * 1000 + 6), (1100, r * 1000 + 12), 1.0),
+        ((420, r * 1000 + 5.2), (380, r * 1000 + 4.8), 1.0),
+    )]
+    started = time.perf_counter()
+    joined = _join_collinear(anchors + unrelated + tails)
+    assert time.perf_counter() - started < 15  # about 40 s when every step back rescans the lines in between
+    assert len(joined) == 2 * rows  # one line per row plus the unrelated ones
+
+
+def test_pairing_on_a_threshold_does_not_depend_on_unrelated_lines():
+    two = [((-10, -1600), (990, -600), 1.0), ((90, -1800), (190, -1700), 1.0)]  # overlap exactly on the limit
+    unrelated = ((-160, 800), (-160, 800), 1.0)
+    assert len(_pair_double_lines(two)[0]) == len(_pair_double_lines(two + [unrelated])[0])
 
 
 def test_too_many_lines_fail_with_a_clear_error(monkeypatch):
