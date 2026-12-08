@@ -8,6 +8,8 @@
 import math
 from collections import deque
 
+import numpy as np
+
 from .classify import Prediction
 from .draft import (
     EXTERIOR_THICKNESS,
@@ -156,69 +158,90 @@ def _merge_gaps(walls: list[Wall], cands) -> None:
             walls.remove(right)
 
 
+def _vectors(segs):
+    """선분 목록 → (시작점, 끝점, 길이) 배열. 선 하나를 나머지 전부와 한 번에 비교하는 데 쓴다."""
+    p = np.array([s[0] for s in segs], float).reshape(-1, 2)
+    q = np.array([s[1] for s in segs], float).reshape(-1, 2)
+    return p, q, np.hypot(*(q - p).T)
+
+
+def _joinable(a, b, n, c, d, m):
+    """기준선 a-b(길이 n)에 선 c-d(길이 m)를 이어 붙일 수 있는지. 어느 한쪽은 배열이어도 된다.
+
+    평행하고, c가 기준선에서 5 mm 안이고, 간격이 벽 두께 이하여야 한다. (판정, 기준선 위 c·d의 거리)를 돌려준다."""
+    u = (b - a) / np.expand_dims(n, -1)
+    ux, uy = u[..., 0], u[..., 1]
+    e, f, g = d - c, c - a, d - a
+    tc, td = f[..., 0] * ux + f[..., 1] * uy, g[..., 0] * ux + g[..., 1] * uy
+    gap = np.maximum(0, np.minimum(tc, td)) - np.minimum(n, np.maximum(tc, td))
+    ok = (
+        (np.abs(e[..., 0] * uy - e[..., 1] * ux) <= 0.02 * m)
+        & (np.abs(f[..., 1] * ux - f[..., 0] * uy) <= 5)
+        & (gap <= WALL_PAIR_THICKNESS[1])
+    )
+    return ok, tc, td
+
+
 def _join_collinear(segs):
     """같은 직선 위에서 간격이 벽 두께 이하인 선들을 이어 붙인다 (T/십자 접합에서 한 면이 끊긴 이중선 대응).
-    문 자리(보통 600 이상)는 합치지 않는다."""
+    문 자리(보통 600 이상)는 합치지 않는다.
+
+    앞의 선부터 뒤의 선을 순서대로 흡수한다. 늘어난 선이 앞쪽 선과 새로 이어질 수 있게 되면(약간 기운 선)
+    그 선으로 되돌아간다."""
     segs = [list(x) for x in segs]
-    changed = True
-    while changed:
-        changed = False
-        for i in range(len(segs)):
-            a, b, ci = segs[i]
-            n = math.dist(a, b)
-            if not n:
-                continue
-            ux, uy = (b[0] - a[0]) / n, (b[1] - a[1]) / n
-            for j in range(i + 1, len(segs)):
-                c, d, cj = segs[j]
-                if not math.dist(c, d):
-                    continue
-                if abs((d[0] - c[0]) * uy - (d[1] - c[1]) * ux) > 0.02 * math.dist(c, d):
-                    continue
-                if abs((c[0] - a[0]) * -uy + (c[1] - a[1]) * ux) > 5:  # 같은 직선이 아님
-                    continue
-                t = [0.0, n] + [(q[0] - a[0]) * ux + (q[1] - a[1]) * uy for q in (c, d)]
-                gap = max(min(t[0], t[1]), min(t[2], t[3])) - min(max(t[0], t[1]), max(t[2], t[3]))
-                if gap <= WALL_PAIR_THICKNESS[1]:
-                    lo, hi = min(t), max(t)
-                    segs[i] = [(a[0] + ux * lo, a[1] + uy * lo), (a[0] + ux * hi, a[1] + uy * hi), min(ci, cj)]
-                    del segs[j]
-                    changed = True
-                    break
-            if changed:
-                break
-    return [tuple(x) for x in segs]
+    p, q, length = _vectors(segs)
+    alive = length > 0  # 길이 0인 선은 비교하지 않고 그대로 둔다
+    keep = np.ones(len(segs), bool)
+    i = 0
+    while i < len(segs):
+        if not alive[i]:
+            i += 1
+            continue
+        ok, tc, td = _joinable(p[i], q[i], length[i], p[i + 1 :], q[i + 1 :], length[i + 1 :])
+        hit = np.flatnonzero(ok & alive[i + 1 :])
+        if not hit.size:
+            i += 1
+            continue
+        k, j = int(hit[0]), i + 1 + int(hit[0])
+        a, u = p[i], (q[i] - p[i]) / length[i]
+        start, end = a + u * min(0.0, tc[k], td[k]), a + u * max(length[i], tc[k], td[k])
+        segs[i] = [tuple(start.tolist()), tuple(end.tolist()), min(segs[i][2], segs[j][2])]
+        p[i], q[i], length[i] = start, end, math.dist(start, end)
+        alive[j] = keep[j] = False
+        earlier = np.flatnonzero(alive[:i])
+        back = earlier[_joinable(p[earlier], q[earlier], length[earlier], p[i], q[i], length[i])[0]]
+        if back.size:
+            i = int(back[0])
+    return [tuple(x) for x, kept in zip(segs, keep) if kept]
 
 
 def _pair_double_lines(segs):
     """[(a, b, 신뢰도)] → (이중선에서 만든 벽 [(시작, 끝, 두께, 신뢰도)], 짝 없는 선 목록)."""
-    units = []
-    for a, b, _ in segs:
-        n = math.dist(a, b)
-        units.append(((b[0] - a[0]) / n, (b[1] - a[1]) / n, n) if n else None)
+    p, q, length = _vectors(segs)
+    unit = (q - p) / np.where(length > 0, length, 1)[:, None]
+    units = [(*u.tolist(), n) if n else None for u, n in zip(unit, length.tolist())]
 
     cands = []
-    for i, (a, b, _) in enumerate(segs):
-        if units[i] is None:
-            continue
-        ux, uy, li = units[i]
-        for j in range(i + 1, len(segs)):
-            if units[j] is None:
-                continue
-            c, d, _ = segs[j]
-            vx, vy, lj = units[j]
-            if abs(ux * vy - uy * vx) > 0.02:  # 평행하지 않음
-                continue
-            if ux * vx + uy * vy < 0:
-                c, d = d, c  # 같은 방향으로 맞춘다
-            side = (c[0] - a[0]) * -uy + (c[1] - a[1]) * ux  # i번 선 기준 j번 선의 부호 있는 거리
-            if not WALL_PAIR_THICKNESS[0] <= abs(side) <= WALL_PAIR_THICKNESS[1]:
-                continue
-            sc = (c[0] - a[0]) * ux + (c[1] - a[1]) * uy
-            sd = (d[0] - a[0]) * ux + (d[1] - a[1]) * uy
-            overlap = min(li, sd) - max(0.0, sc)
-            if overlap >= PAIR_MIN_OVERLAP * min(li, lj):
-                cands.append((overlap, i, j, side, sc, sd, li, lj))
+    for i in np.flatnonzero(length > 0).tolist():
+        a, u, li = p[i], unit[i], length[i]
+        v, lj = unit[i + 1 :], length[i + 1 :]
+        flip = (v @ u < 0)[:, None]  # 같은 방향으로 맞춘다
+        c = np.where(flip, q[i + 1 :], p[i + 1 :]) - a
+        d = np.where(flip, p[i + 1 :], q[i + 1 :]) - a
+        side = c[:, 1] * u[0] - c[:, 0] * u[1]  # i번 선 기준 j번 선의 부호 있는 거리
+        sc, sd = c @ u, d @ u
+        overlap = np.minimum(li, sd) - np.maximum(0.0, sc)
+        hit = np.flatnonzero(
+            (lj > 0)
+            & (np.abs(u[0] * v[:, 1] - u[1] * v[:, 0]) <= 0.02)  # 평행
+            & (np.abs(side) >= WALL_PAIR_THICKNESS[0])
+            & (np.abs(side) <= WALL_PAIR_THICKNESS[1])
+            & (overlap >= PAIR_MIN_OVERLAP * np.minimum(li, lj))
+        )
+        cands += [
+            (float(overlap[k]), i, i + 1 + k, float(side[k]), float(sc[k]), float(sd[k]), float(li), float(lj[k]))
+            for k in hit.tolist()
+        ]
 
     used, walls = set(), []
     # 겹침 비율이 큰 쌍을 먼저, 같으면 간격이 좁은 쌍을 먼저 (입력 순서에 결과가 좌우되지 않게)

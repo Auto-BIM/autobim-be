@@ -1,10 +1,12 @@
 """DXF input path (issue #3). Test DXFs are generated in code; no .dxf file is committed."""
 
 import io
+import time
 
 import ezdxf
 import pytest
 
+from app.dxf_input import reader
 from app.dxf_input.classify import classify
 from app.dxf_input.entities import Entity
 from app.dxf_input.reader import dxf_to_plan
@@ -277,3 +279,29 @@ def test_window_drawn_with_several_lines_is_one_opening():
     top = [(opening_world(plan, o)[0], o.width) for o in plan.openings
            if abs(opening_world(plan, o)[0][1] - 4000) < 1]
     assert sorted((round(c[0]), round(w)) for c, w in top) == [(1800, 1600), (3900, 1000), (5100, 1000)]
+
+
+def test_large_drawing_of_lines_broken_at_junctions_is_fast():
+    doc = ezdxf.new("R2010")
+    doc.units = 4
+    msp = doc.modelspace()
+    n = 30  # n x n rooms sharing double-line walls: 3,604 lines
+    size = n * 4000
+    boxes = [(i * 4000 + 100, j * 4000 + 100, i * 4000 + 3900, j * 4000 + 3900)
+             for i in range(n) for j in range(n)] + [(-100, -100, size + 100, size + 100)]
+    for x0, y0, x1, y1 in boxes:
+        corners = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
+        for a, b in zip(corners, corners[1:] + corners[:1]):
+            msp.add_line(a, b, dxfattribs={"layer": "A-WALL"})
+    data = to_bytes(doc)
+    started = time.perf_counter()
+    plan = dxf_to_plan(data)
+    assert time.perf_counter() - started < 15  # was about a minute before; a few seconds at most now
+    assert len(plan.walls) == 2 * (n + 1)
+
+
+def test_too_many_lines_fail_with_a_clear_error(monkeypatch):
+    monkeypatch.setattr(reader, "MAX_SEGMENTS", 5)
+    with pytest.raises(RecognitionError) as exc:
+        to_plan(make_doc())
+    assert exc.value.code == "dxf_too_complex"

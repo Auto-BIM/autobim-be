@@ -32,6 +32,9 @@ from app.schemas.plan import (
     WallKind,
 )
 
+# 선 병합·짝짓기는 선 수의 제곱으로 느려진다. DXF 인식도 인식 슬롯을 차지하므로 상한을 둔다 (1만 선 약 4초)
+MAX_SEGMENTS = 10_000
+
 
 def dxf_to_plan(
     data: bytes, *, filename: str | None = None, rules: dict[str, tuple[str, ...]] = KEYWORDS
@@ -47,7 +50,14 @@ def dxf_to_plan(
         os.unlink(path)
 
     estimated = dxf.unit_assumed or dxf.unit_corrected
-    draft = plan_from_entities([(e, classify(e, rules)) for e in dxf.entities], scale_estimated=estimated)
+    items = [(e, classify(e, rules)) for e in dxf.entities]
+    segments = sum(max(len(e.points) - 1, 1) for e, p in items if p.label != "unknown")
+    if segments > MAX_SEGMENTS:
+        raise RecognitionError(
+            "dxf_too_complex",
+            f"the DXF has {segments} wall/door/window segments; the limit is {MAX_SEGMENTS}",
+        )
+    draft = plan_from_entities(items, scale_estimated=estimated)
     if not draft.walls:
         raise RecognitionError("no_walls", "no walls found on the wall layers of the DXF")
 
