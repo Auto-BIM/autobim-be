@@ -4,7 +4,7 @@ import math
 import numpy as np
 import pytest
 
-from app.geometry.junctions import wall_junctions
+from app.geometry.junctions import _junctions, wall_junctions
 from app.geometry.walls import Piece, build_wall_meshes, wall_pieces
 from app.schemas.plan import Plan
 
@@ -842,3 +842,13 @@ def test_crossing_cut_stays_in_place_on_a_wall_whose_start_was_snapped():
     assert n.max() == 1
     _, n = _counts(meshes, (-50, 1420, 50, 1580))
     assert n.min() == 1
+
+
+@pytest.mark.parametrize("ends", [
+    [((35, -20), (3000, -20)), ((-30, 25), (-3000, 25)), ((10, 40), (10, 3000))],
+    [((35, -20), (3000, -20)), ((-30, 25), (-3000, 25)), ((10, 40), (10, 3000)), ((-25, -35), (-25, -3000))],
+])
+def test_three_or_more_ends_at_one_point_are_not_snapped(ends):
+    """Review of #49: snapping them pairwise could overlap more than not snapping at all."""
+    plan = _walls_plan([(f"w{k}", a, b, 120) for k, (a, b) in enumerate(ends)])
+    assert wall_junctions(plan.walls) == _junctions(plan.walls)

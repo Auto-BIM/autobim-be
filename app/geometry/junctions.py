@@ -3,7 +3,8 @@ other walls rest on a wall.
 
 A junction is a wall end whose centerline point lies on another wall's centerline (1 mm), after
 the end snap: an end off by up to half the thinner wall's thickness (L, end to end) or half the other
-wall's thickness (T, end to centerline) is moved onto the junction first (_snap_ends).
+wall's thickness (T, end to centerline) is moved onto the junction first (_snap_ends), except where
+3+ walls end near one point (_crowded).
 Deterministic: walls are ordered by thickness (thick first), then ID length, then ID (w2 < w10).
 "Within 1 mm" is always the straight-line distance: between two ends, and from an end to a centerline.
 - End on the interior of another wall (T, +): trimmed until it no longer overlaps that wall.
@@ -88,6 +89,21 @@ def _line_hit(p, u, q, v):
     return (dx * v[1] - dy * v[0]) / sin, (dx * u[1] - dy * u[0]) / sin
 
 
+def _crowded(walls: list[Wall]) -> set[tuple[str, int]]:
+    """Ends at a node where 3+ walls end: chains of ends within max(TOL, thicker wall's thickness)."""
+    left = [(w, i, p) for w in walls for i, p in enumerate(((w.start.x, w.start.y), (w.end.x, w.end.y)))]
+    out: set[tuple[str, int]] = set()
+    while left:
+        group = [left.pop()]
+        for a, _, p in group:  # grows while iterating: connected ends join the group
+            near = [e for e in left if math.dist(p, e[2]) <= max(TOL, a.thickness, e[0].thickness)]
+            group += near
+            left = [e for e in left if e not in near]
+        if len({w.id for w, _, _ in group}) >= 3:
+            out |= {(w.id, i) for w, i, _ in group}
+    return out
+
+
 def _snap_ends(walls: list[Wall]):
     """(snapped walls, moves). moves: wall ID -> [start, end] amount the snapped wall is longer by at
     that end (negative: shorter). The plan's walls are untouched; only copies get their ends moved.
@@ -99,12 +115,12 @@ def _snap_ends(walls: list[Wall]):
     onto that centerline (the other wall's end within TOL of that point follows; if the point lies
     past the other wall's end, that end follows too, giving an exact L). Moves longer than that
     radius or half the wall are refused, and a wall is never folded to less than half its length.
-    3+ ends scattered by more than TOL are snapped pairwise only. Oblique and nearly straight joints
-    keep the TOL rule unchanged."""
+    Where 3+ walls end near one point (_crowded) no end is moved: snapping them pairwise overlapped
+    more than not snapping. Those, oblique and nearly straight joints keep the TOL rule unchanged."""
     ordered = sorted(walls, key=_key)
     pts = {w.id: [(w.start.x, w.start.y), (w.end.x, w.end.y)] for w in ordered}
     moved = {w.id: [0.0, 0.0] for w in ordered}
-    done: set[tuple[str, int]] = set()
+    done = _crowded(ordered)  # ends that must not move
 
     def shift(w: Wall, i: int, n) -> float | None:
         """Growth of wall w when end i moves along its line to node n; None if more than half the wall or it would fold."""
