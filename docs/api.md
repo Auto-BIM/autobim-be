@@ -17,7 +17,7 @@ API_VERSION: **0.3.0**. Plan 스키마는 1.0으로 유지한다. IFC는 출력 
 | GET | `/health` | 200 `HealthResponse` | | 상태와 설정된 모델. [아래](#health) 참고 |
 
 입력 파일 종류는 확장자로 판별한다. `.dxf`이면 DXF 경로이고, png/jpg/jpeg/bmp/tif/tiff/webp(또는 `image/*`)이면 이미지 경로다.
-DXF 경로는 아직 구현되지 않아 작업이 `failed`(`not_implemented`)로 끝난다(이슈 #3).
+DXF 경로는 레이어·블록 이름으로 벽·문·창을 분류한다. 읽을 수 없는 파일은 `invalid_dxf`, 벽 레이어에서 벽을 찾지 못하면 `no_walls`, 벽·문·창 선분이 10,000개를 넘으면 `dxf_too_complex`로 작업이 `failed`가 된다.
 
 ### 업로드 제한
 
@@ -73,7 +73,7 @@ succeeded | failed(plan 있음) ──(supplement)──▶ queued (revision+1)
 
 요청 본문 형식 오류(422)는 FastAPI 기본 형식(`{"detail": [ ... ]}`)을 따른다.
 
-`Job.error.code`(최신 리비전 실패 사유): `not_implemented`, `no_walls`, `scale_unresolvable`, `unknown_element`, `invalid_supplement`, `internal_error`.
+`Job.error.code`(최신 리비전 실패 사유): `not_implemented`, `no_walls`(이미지·DXF에서 벽을 찾지 못함), `invalid_dxf`(DXF를 읽을 수 없음), `dxf_too_complex`(DXF의 벽·문·창 선분이 상한 초과), `scale_unresolvable`, `unknown_element`, `invalid_supplement`, `internal_error`.
 
 ## /health
 
