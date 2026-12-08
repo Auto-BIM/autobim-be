@@ -365,7 +365,7 @@ open http://localhost:8080
 | 설정 | `deploy/.env`: `EXTRAS=seg`, 벽 분할·개구부 검출 `seg`, 치수 리더 `none` (`.env`는 커밋하지 않는다) |
 | 확인 | `/health` → `{"wall_segmenter":"seg","opening_detector":"seg","model":"seg-v1"}`, `smoke.sh` 통과 |
 | 접속 | HTTP `:8080`(Caddy). 80·443은 같은 호스트의 다른 서비스가 쓰고 있어 `deploy/.env`의 `HTTP_PORT=8080`, `HTTPS_PORT=8443`으로 비켰다 |
-| 측정 | 실도면 11장(tune 5장 포함) 모두 `succeeded`, 3.2~19.3초, 최대 1.7 GiB. [SYSTEM_SPEC §5.3](project/SYSTEM_SPEC.md) |
+| 측정 | 원본 페이지 3장(약 4962×3508, 2026-12-08, `main` `39bed32`) 모두 `succeeded`, 20.4~21.2초. 이전 "실도면 11장" 값은 crop·축소 이미지라 뺐다. [SYSTEM_SPEC §5.3](project/SYSTEM_SPEC.md) |
 | 알려진 인식 문제 | [이슈 #27](https://github.com/Auto-BIM/autobim-be/issues/27) |
 
 이 호스트는 다른 서비스와 공유한다. 포트 충돌에 주의한다.
