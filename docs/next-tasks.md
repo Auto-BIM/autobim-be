@@ -90,6 +90,7 @@ GitHub: [#11](https://github.com/Auto-BIM/autobim-be/issues/11)
   manifest.json                 # [{id, image, sha1, width, height, split}]
   images/<id>.png
   labels/gt/<sha1>.png          # uint8 0~3 (ignore 255는 0으로)
+  ignore/gt/<sha1>.png          # uint8, 정답이 없는 픽셀(ignore, crop 밖 포함) 255, 나머지 0
   openings/gt/<sha1>.json       # [{"type": "door", "bbox": [x0,y0,x1,y1], "conf": 1.0}]
   labels/pred/<번들 이름>/<sha1>.png
   openings/pred/<번들 이름>/<sha1>.json
