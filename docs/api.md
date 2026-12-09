@@ -20,7 +20,7 @@ API_VERSION: **0.4.0**. Plan 스키마는 1.0으로 유지한다. IFC는 출력 
 | GET | `/api/drawings` | 200 `Drawing[]` | 401, 503 | 내 도면 목록(최신순) |
 | GET | `/api/drawings/{drawing_id}` | 200 `Drawing` | 401, 404, 503 | 도면 하나 |
 | GET | `/api/drawings/{drawing_id}/file` | 200 파일 | 401, 404, 503 | 원본 다운로드(원래 파일 이름과 `content_type`) |
-| DELETE | `/api/drawings/{drawing_id}` | 204 | 401, 404, 503 | 도면과 원본 파일 삭제 |
+| DELETE | `/api/drawings/{drawing_id}` | 204 | 401, 404, 503 | 도면, 원본 파일, 그 도면으로 만든 작업 삭제 |
 | POST | `/api/drawings/{drawing_id}/jobs` | 202 `Job` | 401, 404, 503 | 보관된 원본으로 새 변환 작업, `latest_job_id` 갱신 |
 | GET | `/health` | 200 `HealthResponse` | | 상태와 설정된 모델. [아래](#health) 참고 |
 
@@ -53,9 +53,9 @@ DXF 경로는 레이어·블록 이름으로 벽·문·창을 분류한다. 읽�
   - 소유자가 있는 작업은 `GET`·`supplement`·`files` 모두 소유자만 쓸 수 있다. 다른 사용자나 익명 요청은 404 `job_not_found`다(작업이 있는지 알려 주지 않는다).
   - 그래서 소유자가 있는 작업의 `Job.files` URL을 받을 때도 `Authorization` 헤더가 필요하다. 헤더를 붙일 수 없는 `<a href>`나 `<img src>`로는 받을 수 없으니 `fetch`로 받는다.
   - 업로드 검사(413/415)는 도면을 저장하기 전에 한다. 걸리면 도면도 작업도 만들지 않는다.
-- 토큰을 보냈는데 잘못됐으면(변조, 만료, 다른 키로 서명, 탈퇴한 사용자, `Bearer`가 아닌 `Authorization`) 익명으로 처리하지 않고 401 `invalid_token`을 돌려준다.
+- 토큰을 보냈는데 잘못됐으면(변조, 만료, 다른 키로 서명, 무효화되었거나 사용자가 없는 토큰, `Bearer`가 아닌 `Authorization`) 익명으로 처리하지 않고 401 `invalid_token`을 돌려준다.
 - 남의 도면은 404 `drawing_not_found`다.
-- 도면을 지워도 그 도면으로 만든 작업은 바로 지우지 않는다. 작업은 TTL이 지나면 지워진다.
+- 도면을 지우면(`DELETE /api/drawings/{id}`) 그 도면으로 만든 작업도 함께 지운다. 작업은 바로 404 `job_not_found`가 되고, 작업 폴더(업로드 사본과 출력 파일)도 지운다. 대기·실행 중이거나 다운로드 중인 작업은 그것이 끝나는 대로 폴더를 지운다.
 - `Drawing.latest_job_id`는 그 도면으로 만든 가장 최근 작업이다. 작업 TTL이 지나 작업이 사라져도 ID는 남으므로 조회하면 404일 수 있다. 그때는 `POST /api/drawings/{id}/jobs`로 다시 변환한다.
 - 서버에 `AUTOBIM_JWT_SECRET`이 없으면 로그인이 꺼진다.
   - `/api/auth/*`와 `/api/drawings/*`는 503 `auth_disabled`를 돌려준다.
@@ -102,7 +102,7 @@ succeeded | failed(plan 있음) ──(supplement)──▶ queued (revision+1)
 | `unknown_element` | 400 | 보충 입력이 Plan에 없는 벽·개구부 ID를 참조 |
 | `invalid_supplement` | 400 | 보충 결과 Plan이 스키마 위반, 또는 적용할 수 없는 축척 |
 | `not_authenticated` | 401 | 로그인이 필요한 요청에 `Authorization` 헤더 없음 |
-| `invalid_token` | 401 | 토큰이 잘못됨(변조·만료·탈퇴한 사용자·`Bearer`가 아님) |
+| `invalid_token` | 401 | 토큰이 잘못됨(변조·만료·무효화됨·사용자가 없음·`Bearer`가 아님) |
 | `invalid_credentials` | 401 | 로그인 실패(없는 아이디와 틀린 비밀번호를 구분하지 않음) |
 | `username_taken` | 409 | 이미 쓰는 아이디로 가입 |
 | `invalid_username` | 422 | 아이디 규칙 위반 |

@@ -1540,7 +1540,7 @@
             "HTTPBearer": []
           }
         ],
-        "summary": "Delete a drawing and its file (its jobs expire on their own)",
+        "summary": "Delete a drawing, its file, and the jobs made from it",
         "tags": [
           "drawings"
         ]

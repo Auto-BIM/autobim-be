@@ -51,7 +51,7 @@ def _store(request: Request) -> JobStore:
 
 def _visible(record: JobRecord | None, user: User | None) -> bool:
     """Anonymous jobs are open to anyone with the ID; an owned job only to its owner."""
-    if record is None:
+    if record is None or record.deleted:
         return False
     return record.owner_id is None or (user is not None and record.owner_id == user.id)
 

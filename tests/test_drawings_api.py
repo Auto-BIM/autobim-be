@@ -144,6 +144,37 @@ def test_delete_removes_row_and_file(auth_client, png_bytes, alice, auth_setting
     assert auth_client.get(f"/api/drawings/{drawing_id}/file", headers=alice).status_code == 404
 
 
+def test_delete_removes_its_jobs(auth_client, png_bytes, alice):
+    first = _upload(auth_client, png_bytes, alice)
+    other = _upload(auth_client, png_bytes, alice)  # another drawing; must survive
+    second = auth_client.post(f"/api/drawings/{first['drawing_id']}/jobs", headers=alice).json()
+    store = auth_client.app.state.store
+    dirs = [store.get(job["id"]).dir for job in (first, second)]
+    assert all(path.is_dir() for path in dirs)
+    assert auth_client.delete(f"/api/drawings/{first['drawing_id']}", headers=alice).status_code == 204
+    assert not any(path.exists() for path in dirs)  # input copy and outputs are gone
+    for job in (first, second):
+        assert store.get(job["id"]) is None
+        response = auth_client.get(f"/api/jobs/{job['id']}", headers=alice)
+        assert response.status_code == 404
+        assert _code(response) == "job_not_found"
+    assert auth_client.get(f"/api/jobs/{other['id']}", headers=alice).status_code == 200
+    assert store.get(other["id"]).dir.is_dir()
+
+
+def test_delete_waits_for_active_download(auth_client, png_bytes, alice):
+    job = _upload(auth_client, png_bytes, alice)
+    store = auth_client.app.state.store
+    record = store.acquire_download(job["id"])  # a response is still sending its file
+    assert auth_client.delete(f"/api/drawings/{job['drawing_id']}", headers=alice).status_code == 204
+    assert record.dir.is_dir()  # kept while the download runs
+    assert auth_client.get(f"/api/jobs/{job['id']}", headers=alice).status_code == 404
+    assert auth_client.get(f"/api/jobs/{job['id']}/files/glb", headers=alice).status_code == 404
+    store.release_download(job["id"])
+    assert not record.dir.exists()
+    assert store.get(job["id"]) is None
+
+
 def test_rerun_drawing_creates_new_job(auth_client, png_bytes, alice):
     first = _upload(auth_client, png_bytes, alice)
     response = auth_client.post(f"/api/drawings/{first['drawing_id']}/jobs", headers=alice)

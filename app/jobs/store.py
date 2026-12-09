@@ -43,6 +43,8 @@ class JobRecord:
     downloads: int = 0  # active responses; TTL cleanup must wait for them
     owner_id: int | None = None  # users.id; None = anonymous job, visible to anyone with its ID
     drawing_id: str | None = None  # the owner's saved drawing this job converts
+    # Its drawing was deleted: hidden at once, files removed by cleanup as soon as it is idle.
+    deleted: bool = False
 
 
 def _now() -> datetime:
@@ -65,7 +67,7 @@ class JobStore:
         self.cleanup()
 
     def cleanup(self) -> None:
-        """Expire inactive records and UUID folders left by earlier processes.
+        """Expire inactive records (past TTL, or deleted) and UUID folders left by earlier processes.
 
         Hold the index lock through removal so queued/running records cannot be
         deleted while a revision starts. Orphans use directory mtime after restart.
@@ -76,7 +78,8 @@ class JobStore:
                 try:
                     if (not record.downloads
                             and record.job.status not in (JobStatus.queued, JobStatus.running)
-                            and record.job.updated_at < cutoff and not record.dir.exists()):
+                            and (record.deleted or record.job.updated_at < cutoff)
+                            and not record.dir.exists()):
                         self._records.pop(job_id)
                 except OSError:
                     logging.getLogger(__name__).warning("job %s cleanup_failed", job_id)
@@ -97,7 +100,7 @@ class JobStore:
                     if record is not None:
                         if record.downloads or record.job.status in (JobStatus.queued, JobStatus.running):
                             continue
-                        timestamp = record.job.updated_at
+                        timestamp = cutoff - timedelta(seconds=1) if record.deleted else record.job.updated_at
                     else:
                         timestamp = datetime.fromtimestamp(folder.stat().st_mtime, UTC)
                     if timestamp >= cutoff:
@@ -154,7 +157,23 @@ class JobStore:
 
     def release_download(self, job_id: str) -> None:
         with self._lock:
-            self._records[job_id].downloads -= 1
+            record = self._records[job_id]
+            record.downloads -= 1
+            deleted = record.deleted
+        if deleted:
+            self.cleanup()
+
+    def delete_drawing_jobs(self, drawing_id: str) -> None:
+        """Hide every job of a deleted drawing now and remove its folder (input copy, outputs).
+
+        A job that is queued, running or being downloaded keeps its folder until that ends;
+        the runner and release_download then call cleanup again.
+        """
+        with self._lock:
+            for record in self._records.values():
+                if record.drawing_id == drawing_id:
+                    record.deleted = True
+        self.cleanup()
 
     def update(self, job_id: str, **changes) -> Job:
         with self._lock:

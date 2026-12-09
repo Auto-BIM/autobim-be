@@ -88,13 +88,14 @@ def get_drawing_file(
     status_code=status.HTTP_204_NO_CONTENT,
     response_class=Response,
     responses=_404,
-    summary="Delete a drawing and its file (its jobs expire on their own)",
+    summary="Delete a drawing, its file, and the jobs made from it",
 )
 def delete_drawing(
     request: Request, drawing_id: str, user: CurrentUser, session: DbSession
 ) -> Response:
     drawing = _drawing(session, user, drawing_id)
     service.delete_drawing(session, request.app.state.settings.drawings_dir, drawing)
+    request.app.state.store.delete_drawing_jobs(drawing_id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
