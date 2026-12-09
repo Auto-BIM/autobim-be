@@ -31,6 +31,9 @@ POST /api/jobs ─▶ app/jobs/runner.py
 | `app/preprocess/`, `app/recognition/` | 이미지 경로 |
 | `app/dxf_input/` | DXF 경로 |
 | `app/geometry/`, `app/export/` | 3D 기하, 파일 출력 |
+| `app/db/` | SQLite(SQLAlchemy) 테이블과 마이그레이션(`app/db/migrations/`) |
+| `app/auth/` | 가입·로그인 규칙, 비밀번호 해시(argon2), JWT access token |
+| `app/drawings/` | 로그인 사용자가 올린 도면 원본 보관(작업 TTL과 무관) |
 | `config/settings.yaml` | 모델 구현 선택(`fake`/`seg`/`none`), 저장 경로 |
 | `scripts/export_openapi.py` | `docs/openapi.json` 생성/검사 |
 
@@ -46,6 +49,7 @@ pytest -q                                  # 테스트 (Fake 모델)
 ruff check .                               # 린트
 python scripts/export_openapi.py           # docs/openapi.json 재생성 (계약 PR에서만)
 python scripts/export_openapi.py --check   # 스냅샷 최신인지 확인
+python -m app.db.migrate                   # DB 마이그레이션 적용 (data/user/autobim.db)
 uvicorn app.main:app --reload              # 개발 서버 http://127.0.0.1:8000/docs
 docker compose up --build                  # 컨테이너 실행
 ```
@@ -75,8 +79,16 @@ docker compose up --build                  # 컨테이너 실행
 | `main` | — | — |
 | `develop` | — | — |
 | `feature/*` | `develop` | `develop` |
+| `docs/*` | `develop` | `develop` |
+| `ci/*`, `cd/*` | `develop` | `develop` |
 | `release/*` | `develop` | `main`, `develop` |
 | `hotfix/*` | `main` | `main`, `develop` |
+
+브랜치 이름은 작업 종류를 따른다. 기능은 `feature/*`, 문서는 `docs/*`, CI/CD는 `ci/*` 또는 `cd/*`.
+
+### Pull Request
+
+PR의 base는 위 표의 "어디로 머지하나"를 따른다. 레포의 기본 브랜치가 `main`이라서 base를 생략하면 PR이 `main`을 향하고, `main` 푸시는 CD로 바로 배포된다. 그래서 `gh pr create`는 `--base develop`처럼 base를 항상 명시한다.
 
 ### 커밋 메시지
 

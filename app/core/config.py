@@ -33,6 +33,17 @@ class ModelSettings(BaseModel):
 
 class StorageSettings(BaseModel):
     data_dir: str = "data/jobs"
+    # Account data kept past job TTL: the SQLite database and users' uploaded drawings.
+    user_dir: str = "data/user"
+
+
+class DatabaseSettings(BaseModel):
+    url: str | None = None  # SQLAlchemy URL; None = SQLite file <user_dir>/autobim.db
+
+
+class AuthSettings(BaseModel):
+    jwt_secret: str | None = None  # from AUTOBIM_JWT_SECRET only; never put it in settings.yaml
+    access_token_minutes: int = Field(default=24 * 60, gt=0)
 
 
 class LimitsSettings(BaseModel):
@@ -76,8 +87,8 @@ class Settings(BaseModel):
     storage: StorageSettings = Field(default_factory=StorageSettings)
     limits: LimitsSettings = Field(default_factory=LimitsSettings)
     jobs: JobsSettings = Field(default_factory=JobsSettings)
-
-
+    database: DatabaseSettings = Field(default_factory=DatabaseSettings)
+    auth: AuthSettings = Field(default_factory=AuthSettings)
     cors: CorsSettings = Field(default_factory=CorsSettings)
     recognition: RecognitionSettings = Field(default_factory=RecognitionSettings)
 
@@ -85,6 +96,19 @@ class Settings(BaseModel):
     def data_dir(self) -> Path:
         path = Path(self.storage.data_dir)
         return path if path.is_absolute() else ROOT_DIR / path
+
+    @property
+    def user_dir(self) -> Path:
+        path = Path(self.storage.user_dir)
+        return path if path.is_absolute() else ROOT_DIR / path
+
+    @property
+    def drawings_dir(self) -> Path:
+        return self.user_dir / "drawings"
+
+    @property
+    def database_url(self) -> str:
+        return self.database.url or f"sqlite:///{self.user_dir / 'autobim.db'}"
 
 
 _ENV_MODEL_OVERRIDES = {
@@ -131,6 +155,12 @@ def load_settings(path: str | Path | None = None) -> Settings:
             setattr(settings.models, field, value)
     if data_dir := os.environ.get("AUTOBIM_DATA_DIR"):
         settings.storage.data_dir = data_dir
+    if user_dir := os.environ.get("AUTOBIM_USER_DIR"):
+        settings.storage.user_dir = user_dir
+    if url := os.environ.get("AUTOBIM_DATABASE_URL"):
+        settings.database.url = url
+    if secret := os.environ.get("AUTOBIM_JWT_SECRET"):
+        settings.auth.jwt_secret = secret
     return settings
 
 

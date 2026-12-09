@@ -3,7 +3,7 @@
 병렬 worktree 작업용 이슈 목록이다. 이 문서가 각 이슈의 **범위와 완료 조건의 원본**이고, 진행 상황과 논의는 GitHub 이슈에서 한다.
 일정·담당·우선순위의 근거는 [project/ROADMAP.md](project/ROADMAP.md)다. 담당은 제안이며 킥오프에서 확정한다.
 
-- `#2`~`#7`: 처음 만든 이슈. `#10`~`#15`: 이 문서로 새로 만든 이슈다. 괄호 안의 `BE-N1`~`BE-N6`은 이슈를 만들기 전에 쓰던 키다([project/PROMPTS.md](project/PROMPTS.md) P0-2).
+- `#2`~`#7`: 처음 만든 이슈. `#10`~`#15`: 이 문서로 새로 만든 이슈다. 괄호 안의 `BE-N1`~`BE-N6`은 이슈를 만들기 전에 쓰던 키다([project/PROMPTS.md](project/PROMPTS.md) P0-2). `BE-N7`은 아직 이슈가 없다.
 - P0 = 없으면 시연 불가, P1 = 시연·보고서 품질, P2 = G3(11/29)에서 여유가 있을 때만.
 
 | 키 | 제목 | 등급 | 담당(제안) | 목표 | 선행 |
@@ -16,14 +16,15 @@
 | #13 (BE-N4) | 서빙 안정화: 추론 동시 1개, EXIF 회전, 작업 TTL, 단계별 시간 로그 | P0 | 조예준 | W11 | — |
 | #7 | OCI 배포 (Caddy + compose + 스크립트) | P0 | 조항민 | W9~W11 | — |
 | #6 | Plan 단위 시스템 평가 | P1 | 임준형 | W12~W14 | #11 (BE-N2) |
-| #14 (BE-N5) | SketchUp 호환 확인 | P1 | 조예준 | W12 | #2 |
+| #14 (BE-N5) | SketchUp 호환 확인 + IFC 출력 | P1 | 조예준 | W12 | #2 |
 | #15 (BE-N6) | 대체 데모 페이지 (조건부: M1에서 프론트 3D가 안 뜰 때만) | P1 | 조항민 | W11 | — |
 | #3 | DXF 입력 경로 | P2 | 조예준 | G3 결정 | — |
 | #4 | 작업 영속화 · 큐 분리 | P2 | — | G3 결정 | — |
+| BE-N7 | 로그인: 가입·로그인, 도면 보관 | 미정 | — | 미정 | — |
 
 **공통 규칙** ([AGENTS.md](../AGENTS.md) 참고)
 - 각 이슈는 "건드리는 폴더" 안에서만 작업한다.
-- 계약(`app/schemas/`, `app/models/base.py`, API 경로·형식, `docs/openapi.json`)을 바꿔야 하면 그 부분만 **별도 계약 PR**로 먼저 올린다. 지금 필요한 계약 변경은 #12 (BE-N3)에 모두 모았다.
+- 계약(`app/schemas/`, `app/models/base.py`, API 경로·형식, `docs/openapi.json`)을 바꿔야 하면 그 부분만 **별도 계약 PR**로 먼저 올린다. #12 (BE-N3)의 계약 변경은 머지됐고, `.ifc` 다운로드 API는 #38에서 별도 계약 PR로 올린다.
 - 모든 테스트는 Fake 모델로 돌아야 한다. 샘플 도면, 데이터셋, 가중치, 평가 팩은 커밋하지 않고 테스트 입력은 코드로 만든다.
 - 완료 조건에는 기존 테스트 통과와 CI green이 항상 포함된다.
 
@@ -90,6 +91,7 @@ GitHub: [#11](https://github.com/Auto-BIM/autobim-be/issues/11)
   manifest.json                 # [{id, image, sha1, width, height, split}]
   images/<id>.png
   labels/gt/<sha1>.png          # uint8 0~3 (ignore 255는 0으로)
+  ignore/gt/<sha1>.png          # uint8, 정답이 없는 픽셀(ignore, crop 밖 포함) 255, 나머지 0
   openings/gt/<sha1>.json       # [{"type": "door", "bbox": [x0,y0,x1,y1], "conf": 1.0}]
   labels/pred/<번들 이름>/<sha1>.png
   openings/pred/<번들 이름>/<sha1>.json
@@ -232,22 +234,47 @@ GitHub: [#6](https://github.com/Auto-BIM/autobim-be/issues/6)
 
 ---
 
-## #14 (BE-N5) SketchUp 호환 확인 (P1)
+## #14 (BE-N5) SketchUp 호환 확인 + IFC 출력 (P1)
 
 GitHub: [#14](https://github.com/Auto-BIM/autobim-be/issues/14)
 
 **배경**: `.dxf`는 벽마다 블록(polyface 메시) + INSERT, 레이어 `A-WALL`·`A-DOOR`·`A-WINDOW`, mm 단위다. 시연에서 SketchUp으로 열어 보여 주려면 실제 버전에서 확인해야 한다(SketchUp 버전은 미결 O-08).
 
-**건드리는 폴더**: `app/export/dxf.py`(필요 시), `tests/test_export_dxf.py`(신규), `docs/sketchup.md`(신규)
+**확인 결과 (2026-11-01, SketchUp 2025 Windows)**: 데모 파일로 확인했다.
+- `.dxf`: 형상은 정상이나 벽마다 블록을 줬는데도 **한 덩어리로 선택된다**. 레이어는 Tag로 들어온다.
+- `.ifc`: `WALL_<id>`, `DOOR_<id>`가 **별도 그룹**으로 들어온다(Site > Building > Level 0 아래 중첩). 높이·문창 위치 정상.
+
+**포맷 차이와 결론**
+- `.dxf`는 도형·레이어만 담아서 "이 면들이 벽 하나"를 파일이 보장하지 않는다. 가져오는 프로그램이 블록을 합쳐도 규격 위반이 아니다.
+- `.ifc`는 건축 객체(`IfcWall`, `IfcDoor`, `IfcWindow`)와 이름·ID를 담는 BIM 표준이라 객체 단위가 보장된다.
+- 실무에서는 벽 이동·두께 변경·문 위치 조정·물량 산출에 객체 구분이 필요하다. 벽마다 레이어를 두는 우회책은 레이어가 벽 수만큼 늘어 실무에서 쓰기 어려워 채택하지 않는다.
+- 실무 흐름은 CAD(`.dwg`)에서 도면을 그린 뒤 SketchUp에서 3D로 만들어 `.skp`로 저장하는 것이다(사용자 확인). 우리 출력은 CAD 이후 단계, 즉 SketchUp에서 쓰인다. 그래서 **`.ifc`를 SketchUp용 주 출력으로 추가하고, `.dxf`는 기존대로 둔다(보조).**
+
+**범위 밖**
+- `.skp` 출력: 비공개 포맷이고 서버에서 쓸 공식 경로(Linux·서버 라이선스)가 불확실하다. 사람이 SketchUp에서 저장하는 결과물로 본다.
+- AutoCAD 호환 확인, `.dwg` 입출력, 입력 형식 변경(이미지·`.dxf` 유지).
+
+**건드리는 폴더**: `app/export/dxf.py`(필요 시), `tests/test_export_dxf.py`(신규), `docs/sketchup.md`(신규), `app/export/ifc.py`(신규), `tests/test_export_ifc.py`(신규), `pyproject.toml`·`requirements*.lock`. API 연결(`app/schemas/jobs.py`, `app/api/`, `docs/openapi.json`, `docs/api.md`)은 **별도 계약 PR**(#38).
+
+**관련**: #23(`.dxf` 빈 개구부 블록)은 같은 파일을 건드리고 이 이슈의 SketchUp 확인 결과를 쓴다. 별도 이슈로 두고, 확인 결과는 `docs/sketchup.md`로 공유한다. IFC는 개구부가 잘려 나가면 문 객체를 만들지 않는다.
 
 **할 일**
 - Fake 도면 + 실제 도면 2장의 `.dxf`를 SketchUp에서 가져오기(단위 mm). 확인: 벽마다 컴포넌트, 태그(레이어) 3개, 면이 생김, 개구부 구멍, 크기.
-- polyface가 면으로 안 들어오면 `3DFACE`로 내보내는 옵션(`ezdxf` `MeshBuilder.render_3dfaces`)을 설정으로 추가한다.
+- ~~polyface가 면으로 안 들어오면 `3DFACE` 옵션 추가~~ → 폴리페이스는 SketchUp 2025에서 면으로 잘 들어와서 하지 않는다.
 - 결과와 스크린샷 위치를 `docs/sketchup.md`에 적는다(이미지 파일은 커밋하지 않음).
+- `.ifc` 출력: 벽마다 `IfcWall`, 개구부마다 구멍 + `IfcDoor`/`IfcWindow`(접합부·개구부 범위는 3D와 동일, #2 반영). 구현·테스트 완료(PR 전). 팀 브랜치 `feature/14-sketchup-dxf`의 마지막 커밋은 11/2 `cbee7e6`이고, 이후 작업은 개인 레포에서 진행했다. IFC 내보내기, SketchUp 편집 후 저장·재열기·IFC 재가져오기, 실제 도면 Plan 2건을 자동 검증했다.
+- `ifcopenshell` 기본 의존성 추가, 락 파일 재생성(Linux, Python 3.11), arm64 Docker 빌드 확인.
+- 계약 PR(`.ifc` 다운로드 API)은 #38로 옮겼다.
+- SketchUp에서 이 레포가 만든 `.ifc`/`.dxf`를 확인한다. IFC를 가져와 수정하고 `.skp`로 저장한 뒤 다시 내보냈을 때 객체 정보가 유지되는지도 본다.
 
 **완료 조건**
 - [ ] 팀이 정한 SketchUp 버전에서 위 항목이 확인됐다.
 - [ ] 내보내기 방식을 바꿨다면 블록 수 = 벽 수, `$INSUNITS = 4` 테스트.
+- [x] 벽 N개 → `IfcWall` N개, 문/창이 구멍과 연결되고 벽 부피가 3D와 일치한다(테스트).
+- [x] FreeCAD 1.1(독립 IFC 가져오기)에서 프로젝트 > 대지 > 건물 > 층 아래 벽·문·창이 각각 별도 객체로 열리고 개구부가 뚫려 있다.
+- [ ] SketchUp 2025에서 이 레포가 만든 `.ifc`의 벽·문·창이 각각 별도 그룹으로 들어온다.
+- [ ] 락 파일이 Linux/Python 3.11 기준이고 Docker 빌드(arm64 포함)가 통과한다.
+- `.ifc` API 다운로드 조건은 #38로 옮겼다.
 
 ---
 
@@ -273,3 +300,19 @@ GitHub: [#3](https://github.com/Auto-BIM/autobim-be/issues/3) — 범위·완료
 ## #4 작업 영속화 · 큐 분리 (P2)
 
 GitHub: [#4](https://github.com/Auto-BIM/autobim-be/issues/4) — 업로드 크기 제한은 #12 (BE-N3), 동시 실행 제한은 #13 (BE-N4)로 옮겼다. 나머지(영속 저장소, 프로세스 밖 워커, 리비전 보존 정책, 이력 API)는 P2다. 작업 TTL 정리는 #13이 만들고, #4는 그 정리가 영속 저장소에서도 동작하게 한다. 영속화 전까지 uvicorn 워커는 1개여야 한다.
+
+## BE-N7 로그인: 가입·로그인, 도면 보관
+
+GitHub: 이슈 없음
+
+**배경**: 사용자가 가입·로그인하고, 로그인한 사용자가 올린 도면 원본을 작업 TTL과 무관하게 보관한다. 로그인하지 않아도 지금처럼 업로드할 수 있다. 토큰은 JWT Bearer(24시간, refresh 없음)이고 서명 시크릿은 환경변수 `AUTOBIM_JWT_SECRET`으로만 받는다. DB는 SQLite이고 `storage.user_dir`(`AUTOBIM_USER_DIR`) 안에 `autobim.db`와 `drawings/`가 있다.
+
+**나눠서 진행**
+- [x] DB·인증 코어(`app/db/`, `app/auth/`, `app/drawings/`): #50
+- [ ] 계약 PR: 가입·로그인 API, 도면 API, `/api/jobs` 선택 인증. 앱 시작 시 DB 마이그레이션 자동 적용, 시크릿이 비어 있으면 로그인 API 503 `auth_disabled` (`feature/login-api`)
+- [ ] 배포: compose의 `user` 볼륨·`AUTOBIM_JWT_SECRET`, `deploy.sh` 경고, 런북의 시크릿·백업 절차 (`cd/login-deploy`)
+
+**나중에 할 일**
+- 로그인 시도 제한
+- 사용자별 도면 수·용량 상한
+- 변환 결과 영속화(`conversions` 테이블). #4와 함께 한다.

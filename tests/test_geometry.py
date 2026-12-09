@@ -4,6 +4,7 @@ import math
 import numpy as np
 import pytest
 
+from app.geometry.junctions import _junctions, wall_junctions
 from app.geometry.walls import Piece, build_wall_meshes, wall_pieces
 from app.schemas.plan import Plan
 
@@ -683,7 +684,7 @@ def test_a_swallowed_wall_does_not_widen_another_walls_protected_zone():
     assert w2.volume < 0.65e9  # the door is cut over ~1.2 m (was 1.27e9 m3 with the zone widened)
 
 
-@pytest.mark.parametrize("off, joined", [(0.6, True), (1.5, False)])
+@pytest.mark.parametrize("off, joined", [(0.6, True), (1.5, True), (101, False)])  # >1 mm: snapped up to half the wall thickness (issue #22)
 def test_endpoints_within_one_millimetre_of_each_other_form_a_junction(off, joined):
     from app.geometry.junctions import wall_junctions
 
@@ -691,7 +692,7 @@ def test_endpoints_within_one_millimetre_of_each_other_form_a_junction(off, join
     assert (wall_junctions(plan.walls)[0]["w2"][0] != 0) is joined  # ends 0.85 mm / 2.1 mm apart
 
 
-@pytest.mark.parametrize("off, joined", [(0.5, True), (2.0, False)])
+@pytest.mark.parametrize("off, joined", [(0.5, True), (2.0, True), (101, False)])  # snapped onto the centerline up to half the other wall's thickness
 def test_end_within_one_millimetre_of_a_centerline_is_a_t_junction(off, joined):
     from app.geometry.junctions import wall_junctions
 
@@ -708,8 +709,9 @@ def test_walls_closer_than_about_half_a_degree_count_as_folded_not_as_a_corner(d
 
 
 @pytest.mark.parametrize("b_start, joined", [
-    ((-0.9, 0.9), False),   # review repro: 1.27 mm apart diagonally, each used to count as the other's trunk
-    ((1.5, 1.5), False), ((-1.4, 0.0), False), ((0.0, 1.5), False),
+    ((-0.9, 0.9), True),    # review repro: 1.27 mm apart diagonally (now snapped: issue #22)
+    ((1.5, 1.5), True), ((-1.4, 0.0), True), ((0.0, 1.5), True),
+    ((-101.0, 0.0), False), ((-71.0, 71.0), False),  # farther than half the thickness: no wall is mistaken for the other's trunk
     ((1.0, 1.0), True),     # 1.0 mm from a's centerline: a T, however far from a's start
     ((-0.6, 0.6), True), ((-1.0, 0.0), True), ((0.0, 0.9), True),
 ])
@@ -739,3 +741,114 @@ def _ext_zones(plan, wid):
 
     ext, zones = wall_junctions(plan.walls)
     return ext[wid], zones[wid]
+
+
+# ---- walls crossing in the middle (issue #24) ----
+
+def _cross(t_a, t_b, deg, openings=()):
+    r = np.radians(deg)
+    return _walls_plan([("a", (0, 0), (4000, 0), t_a),
+                        ("b", (2000 - 1500 * np.cos(r), -1500 * np.sin(r)),
+                         (2000 + 1500 * np.cos(r), 1500 * np.sin(r)), t_b)], openings)
+
+
+@pytest.mark.parametrize("t_a, t_b", [(120, 120), (200, 120), (120, 200)])
+def test_perpendicular_cross_fills_the_crossing_once(t_a, t_b):
+    meshes = build_wall_meshes(_cross(t_a, t_b, 90))
+    _, n = _counts(meshes, (1400, -700, 2600, 700))
+    assert n.max() == 1  # no overlap
+    pts, n = _counts(meshes, (1950, -50, 2050, 50))
+    assert n.min() == 1  # no gap in the crossing
+    assert sum(m.volume for m in meshes.values()) == pytest.approx((4000 * t_a + 3000 * t_b - t_a * t_b) * H)
+
+
+@pytest.mark.parametrize("deg", [30, 45, 60, 120])
+def test_oblique_cross_does_not_overlap(deg):
+    _, n = _counts(build_wall_meshes(_cross(200, 120, deg)), (1200, -800, 2800, 800))
+    assert n.max() == 1
+
+
+def test_door_over_a_crossing_is_split_and_keeps_the_through_walls_roots():
+    door = {"id": "d", "type": "door", "wall_id": "b", "position": 1500, "width": 900, "height": 2100}
+    plan = _cross(120, 120, 90, [door])
+    _, n = _counts(build_wall_meshes(plan), (1400, -700, 2600, 700))
+    assert n.max() == 1
+    on_a = {**door, "wall_id": "a", "position": 2000}
+    _, n = _counts(build_wall_meshes(_cross(200, 120, 90, [on_a])), (1400, -700, 2600, 700))
+    assert n.max() == 1 and plan.openings[0].width == 900  # Plan values unchanged
+
+
+@pytest.mark.parametrize("over", [5, 30, 59])
+def test_branch_end_past_the_centerline_is_not_a_crossing(over):
+    """An end inside the other wall's strip (issue #22 territory) must not hollow the through wall."""
+    from app.geometry.junctions import wall_crossings
+
+    plan = _walls_plan([("a", (0, 0), (4000, 0), 120), ("b", (2000, -1500), (2000, over), 120)])
+    assert wall_crossings(plan.walls) == ({}, {})
+
+
+def test_issue_24_repro_outer_ring_with_two_crossing_interior_walls():
+    """The issue's input at 5 mm/px: outer ring t=20 px, interior walls x=250 and y=200, t=12 px."""
+    ring = [(0, 0), (2500, 0), (2500, 2000), (0, 2000)]
+    walls = [(f"o{k}", ring[k], ring[(k + 1) % 4], 100) for k in range(4)]
+    walls += [("v", (1250, 0), (1250, 2000), 60), ("h", (0, 1000), (2500, 1000), 60)]
+    meshes = build_wall_meshes(_walls_plan(walls))
+    _, n = _counts(meshes, (-50, -50, 2550, 2050), step=10.0)
+    assert n.max() == 1  # no overlap anywhere
+    _, n = _counts(meshes, (1220, 970, 1280, 1030), step=3.0)
+    assert n.min() == 1  # the crossing is filled
+
+
+# ---- end snap (issue #22) ----
+
+@pytest.mark.parametrize("b_start", [(-1.2, 0), (1, 1), (-25, 0), (-59, 0), (30, 30), (-70, 70), (99, 0)])
+@pytest.mark.parametrize("t1, t2", [(200, 200), (200, 120), (120, 200)])
+def test_l_with_off_ends_fills_corner_without_overlap(b_start, t1, t2):
+    """Ends that miss each other by up to half the thinner wall: snapped to the centerline intersection."""
+    if math.hypot(*b_start) > min(t1, t2) / 2:
+        pytest.skip("beyond the snap radius")
+    plan = _walls_plan([("w1", (0, 0), (4000, 0), t1), ("w2", b_start, (b_start[0], 3000), t2)])
+    meshes = build_wall_meshes(plan)
+    x0, y0 = b_start[0] - t2 / 2, -t1 / 2
+    pts, counts = _counts(meshes, (x0, y0, 4000, t1 / 2))
+    inside_plan = [(x, y) for x, y, _ in pts]
+    assert (counts <= 1).all()  # never overlaps
+    for (x, y), c in zip(inside_plan, counts):
+        in_a = 0 <= x <= 4000 and abs(y) < t1 / 2
+        in_b = abs(x - b_start[0]) < t2 / 2 and y > b_start[1]
+        if in_a or in_b:
+            assert c == 1, (x, y)  # and leaves no gap inside the original strips
+
+
+def test_end_beyond_half_thickness_is_not_snapped():
+    walls = [("w1", (0, 0), (4000, 0), 200), ("w2", (-101, 0), (-101, 3000), 200)]
+    plan = _walls_plan(walls)
+    assert wall_junctions(plan.walls)[0] == {"w1": (0, 0), "w2": (0, 0)}
+
+
+def test_t_end_off_the_centerline_is_snapped_and_plan_is_unchanged():
+    plan = _walls_plan([("w1", (0, 0), (4000, 0), 200), ("w2", (2000, 30), (2000, -1500), 120)])
+    before = plan.model_dump()
+    meshes = build_wall_meshes(plan)
+    assert plan.model_dump() == before
+    assert sum(m.volume for m in meshes.values()) == pytest.approx((4000 * 200 + 1400 * 120) * H)
+
+
+def test_crossing_cut_stays_in_place_on_a_wall_whose_start_was_snapped():
+    plan = _walls_plan([("a", (0, 0), (4000, 0), 200), ("b", (0, 40), (0, 3000), 120),
+                        ("c", (-1500, 1500), (1500, 1500), 200)])
+    meshes = build_wall_meshes(plan)
+    _, n = _counts(meshes, (-200, -150, 200, 1800))
+    assert n.max() == 1
+    _, n = _counts(meshes, (-50, 1420, 50, 1580))
+    assert n.min() == 1
+
+
+@pytest.mark.parametrize("ends", [
+    [((35, -20), (3000, -20)), ((-30, 25), (-3000, 25)), ((10, 40), (10, 3000))],
+    [((35, -20), (3000, -20)), ((-30, 25), (-3000, 25)), ((10, 40), (10, 3000)), ((-25, -35), (-25, -3000))],
+])
+def test_three_or_more_ends_at_one_point_are_not_snapped(ends):
+    """Review of #49: snapping them pairwise could overlap more than not snapping at all."""
+    plan = _walls_plan([(f"w{k}", a, b, 120) for k, (a, b) in enumerate(ends)])
+    assert wall_junctions(plan.walls) == _junctions(plan.walls)

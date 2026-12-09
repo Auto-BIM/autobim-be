@@ -15,6 +15,10 @@ main() {
   # shellcheck source=/dev/null
   . deploy/.env
   set +a
+  if [ -z "${AUTOBIM_JWT_SECRET:-}" ]; then
+    echo "warning: AUTOBIM_JWT_SECRET is empty in deploy/.env; deploying with login turned off" \
+      "(login API answers 503 auth_disabled). Set it with: openssl rand -hex 32" >&2
+  fi
 
   git fetch --all --tags --prune
   if [[ $ref =~ ^[0-9a-f]{40}$ ]]; then

@@ -29,7 +29,7 @@ OCI VM (Ubuntu, arm64, 2 OCPU, 12 GB)
 │   └── current -> releases/20261108-1530
 └── docker
     ├── web  (caddy:2)   :80, :443  → /srv/fe/current, /api → api:8000
-    └── api  (autobim-be) :8000      /models(ro), 볼륨 jobs
+    └── api  (autobim-be) :8000      /models(ro), 볼륨 jobs(작업 파일), user(DB·도면)
 ```
 
 프론트와 모델은 **폴더를 통째로 마운트하고 `current` 링크만 바꾼다.** 디렉터리 자체를 `mv`로 바꾸면 bind mount가 옛 디렉터리를 계속 본다.
@@ -84,7 +84,7 @@ git clone https://github.com/Auto-BIM/autobim-be /opt/autobim/src/autobim-be
 ### `deploy/docker-compose.prod.yml`
 
 ```yaml
-name: autobim                          # 컨테이너·볼륨 이름 접두어 (autobim-api-1, autobim_jobs)
+name: autobim                          # 컨테이너·볼륨 이름 접두어 (autobim-api-1, autobim_jobs, autobim_user)
 
 services:
   api:
@@ -94,6 +94,7 @@ services:
         EXTRAS: ${EXTRAS:-}            # 실제 경로: seg (onnxruntime 등, 이슈 #5)
     image: autobim-be:prod
     restart: unless-stopped
+    # 워커 1개: 작업 저장소가 메모리에 있고, 계정 DB가 SQLite다
     command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "1"]
     environment:
       AUTOBIM_WALL_SEGMENTER: ${AUTOBIM_WALL_SEGMENTER:-fake}
@@ -102,8 +103,13 @@ services:
       AUTOBIM_SEG_BUNDLE: /models/current
       AUTOBIM_SEG_THREADS: "2"
       PYTHONPATH: /app:/models/current/pkg
+      # SQLite DB(autobim.db)와 로그인 사용자의 도면. 작업 TTL로 지우지 않는다
+      AUTOBIM_USER_DIR: /data/user
+      # 비어 있으면 앱은 뜨고 로그인 API만 503 auth_disabled (익명 업로드는 동작)
+      AUTOBIM_JWT_SECRET: ${AUTOBIM_JWT_SECRET:-}
     volumes:
       - jobs:/data/jobs
+      - user:/data/user
       - ${MODELS_DIR:-/opt/autobim/models}:/models:ro
     expose: ["8000"]
     mem_limit: 6g
@@ -125,11 +131,14 @@ services:
 
 volumes:
   jobs: {}
+  user: {}
   caddy_data: {}
   caddy_config: {}
 ```
 
-- **워커는 1개.** 작업 저장소가 메모리에 있어서 워커가 둘이면 조회가 404가 된다(SYSTEM_SPEC §9).
+- **워커는 1개.** 작업 저장소가 메모리에 있어서 워커가 둘이면 조회가 404가 된다(SYSTEM_SPEC §9). 계정 DB도 SQLite라 프로세스 하나가 쓰는 구성을 전제로 한다.
+- **볼륨 `user`(`autobim_user`)** 에 계정 DB `autobim.db`와 로그인 사용자의 도면 원본 `drawings/<user_id>/`가 있다. 작업 TTL 정리 대상이 아니고 재시작해도 남는다. DB 마이그레이션은 앱이 시작할 때 자동으로 적용한다. 백업은 §9.1.
+- **`AUTOBIM_JWT_SECRET`** 은 로그인 토큰 서명 시크릿이다. `deploy/.env`에만 두고 레포·로그·문서에 값을 넣지 않는다. 비어 있으면 앱은 뜨지만 로그인 API가 503 `auth_disabled`를 돌려주고(익명 업로드는 그대로 된다) `deploy.sh`가 경고를 찍는다. **값을 바꾸면 이미 발급한 로그인 토큰이 모두 무효가 되어** 사용자가 다시 로그인해야 한다. 토큰 유효 시간은 24시간이다.
 - 실제 경로에서는 `AUTOBIM_DIMENSION_READER=none`. Fake 치수 리더가 켜져 있으면 모든 도면이 "8,000 mm"로 축척된다.
 - `PYTHONPATH`에 번들의 `pkg/`를 넣어 `import autobim_seg`가 번들과 짝인 코드를 쓰게 한다. onnxruntime 같은 바이너리 의존성은 이미지(`EXTRAS=seg`)에 들어 있다.
 
@@ -184,6 +193,10 @@ EXTRAS=
 AUTOBIM_WALL_SEGMENTER=fake
 AUTOBIM_OPENING_DETECTOR=fake
 AUTOBIM_DIMENSION_READER=none
+# 로그인 토큰 서명 시크릿. 서버에서 만든다: openssl rand -hex 32
+# 값은 커밋하지 않는다. 바꾸면 발급한 로그인 토큰이 모두 무효가 된다.
+# 비어 있으면 앱은 뜨고 로그인 API만 503 auth_disabled, 익명 업로드는 동작한다.
+AUTOBIM_JWT_SECRET=
 ```
 
 ### `deploy/smoke.sh`
@@ -245,6 +258,7 @@ exit 1
 ```bash
 cd /opt/autobim/src/autobim-be
 cp deploy/.env.example deploy/.env           # 값 확인
+sed -i "s/^AUTOBIM_JWT_SECRET=.*/AUTOBIM_JWT_SECRET=$(openssl rand -hex 32)/" deploy/.env   # 로그인 시크릿
 mkdir -p /opt/autobim/fe/releases/empty && echo '<h1>Auto-BIM</h1>' > /opt/autobim/fe/releases/empty/index.html
 ln -sfn releases/empty /opt/autobim/fe/current
 deploy/deploy.sh develop
@@ -305,7 +319,27 @@ ln -sfn releases/$TS /opt/autobim/fe/current     # 즉시 반영, 재시작 불�
 | 디스크 | `df -h /`, `docker system df`. 오래된 이미지 정리 `docker image prune -f` |
 | 작업 파일 | TTL 정리(#13 (BE-N4)) 전에는 `docker volume inspect autobim_jobs`로 경로를 찾아 직접 확인 |
 | 백업 | 콘솔 → Block Storage → Boot Volumes → 이 VM 부트 볼륨 → Create manual backup. **G4(12/11)와 시연 전날** |
+| 계정 DB·도면 백업 | §9.1 |
+| 로그인 시크릿 | `deploy/.env`의 `AUTOBIM_JWT_SECRET`. 바꾸면 모든 로그인 토큰이 무효가 된다(§5) |
 | 재부팅 후 | `restart: unless-stopped`라 자동으로 뜬다. `curl localhost/health`로 확인 |
+
+### 9.1 계정 DB·도면 백업
+
+계정 DB와 도면은 볼륨 `autobim_user`(컨테이너 안 `/data/user`)에 있다. DB는 WAL 모드라 파일을 그냥 복사하면 최근 쓰기가 빠질 수 있으므로 SQLite 백업 API(`Connection.backup`)로 복사본을 만든다. 컨테이너에는 `sqlite3` CLI가 없어 파이썬으로 한다. 백업 주기는 미정이다.
+
+```bash
+cd /opt/autobim/src/autobim-be
+C="docker compose -f deploy/docker-compose.prod.yml"
+TS=$(date +%Y%m%d-%H%M); mkdir -p ~/autobim-backup/$TS
+# 1) DB: 컨테이너 안 /tmp에 일관된 복사본을 만든다 (볼륨 밖)
+$C exec -T api python -c "import sqlite3; s = sqlite3.connect('/data/user/autobim.db'); d = sqlite3.connect('/tmp/autobim-backup.db'); s.backup(d); d.close(); s.close()"
+$C cp api:/tmp/autobim-backup.db ~/autobim-backup/$TS/autobim.db
+$C exec -T api rm /tmp/autobim-backup.db
+# 2) 도면 원본 (로그인 사용자가 아직 올린 적이 없으면 폴더가 없다)
+$C cp api:/data/user/drawings ~/autobim-backup/$TS/drawings
+```
+
+DB의 `drawings.storage_path`가 도면 파일을 가리키므로 두 백업은 같은 시점에 함께 만든다. 복원은 `api`를 멈춘 뒤 두 백업을 같은 경로로 되돌린다.
 
 **시연 기간에는 재시작하지 않는다.** 작업 목록이 메모리에 있어서 재시작하면 미리 만든 작업 링크가 404가 된다(#4 전까지). 미리 만든 결과는 파일로도 보관한다([project/DEMO_PLAN.md](project/DEMO_PLAN.md)).
 
@@ -334,6 +368,7 @@ EXTRAS=seg
 AUTOBIM_WALL_SEGMENTER=seg
 AUTOBIM_OPENING_DETECTOR=seg
 AUTOBIM_DIMENSION_READER=none
+AUTOBIM_JWT_SECRET=<openssl rand -hex 32 결과>
 EOF
 docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env up -d --build
 open http://localhost:8080
@@ -353,6 +388,8 @@ open http://localhost:8080
 | `job_not_found` | 컨테이너가 재시작됨(메모리 저장소) | `docker compose ps`의 시작 시각 |
 | 메모리 부족·느림 | 큰 이미지, 동시 작업 | `docker stats`, 픽셀 상한 |
 | HTTPS 인증서 실패 | DNS A 레코드, 80 포트 | `logs web` |
+| 로그인 API가 503 `auth_disabled` | `deploy/.env`의 `AUTOBIM_JWT_SECRET`이 비어 있음 | `.env`, `deploy.sh` 경고 |
+| 모든 사용자의 로그인이 한꺼번에 풀림 | `AUTOBIM_JWT_SECRET`이 바뀜 | `.env` 변경 이력 |
 
 ## 13. 배포 기록 · 프론트 연결 (2026-11-02, G2)
 
@@ -365,7 +402,7 @@ open http://localhost:8080
 | 설정 | `deploy/.env`: `EXTRAS=seg`, 벽 분할·개구부 검출 `seg`, 치수 리더 `none` (`.env`는 커밋하지 않는다) |
 | 확인 | `/health` → `{"wall_segmenter":"seg","opening_detector":"seg","model":"seg-v1"}`, `smoke.sh` 통과 |
 | 접속 | HTTP `:8080`(Caddy). 80·443은 같은 호스트의 다른 서비스가 쓰고 있어 `deploy/.env`의 `HTTP_PORT=8080`, `HTTPS_PORT=8443`으로 비켰다 |
-| 측정 | 실도면 11장(tune 5장 포함) 모두 `succeeded`, 3.2~19.3초, 최대 1.7 GiB. [SYSTEM_SPEC §5.3](project/SYSTEM_SPEC.md) |
+| 측정 | 원본 페이지 3장(약 4962×3508, 2026-12-08, `main` `39bed32`) 모두 `succeeded`, 20.4~21.2초. 이전 "실도면 11장" 값은 crop·축소 이미지라 뺐다. [SYSTEM_SPEC §5.3](project/SYSTEM_SPEC.md) |
 | 알려진 인식 문제 | [이슈 #27](https://github.com/Auto-BIM/autobim-be/issues/27) |
 
 이 호스트는 다른 서비스와 공유한다. 포트 충돌에 주의한다.
@@ -393,7 +430,7 @@ open http://localhost:8080
 
 그 밖에 알아 둘 것:
 - `/docs`와 `/openapi.json`은 Caddy에서 닫혀 있다. 프론트는 레포의 `docs/openapi.json`과 [api.md](api.md)를 본다.
-- 업로드 상한 30 MB(Caddy). 인증 없음.
+- 업로드 상한 30 MB(Caddy). 가입·로그인은 JWT Bearer(24시간)이고, 로그인하지 않아도 업로드할 수 있다. 로그인 API는 `AUTOBIM_JWT_SECRET`이 설정돼 있어야 동작한다(§5).
 - 컨테이너를 재시작하면 작업이 사라져 이전 `id`가 404가 된다(#4). 시연 중에는 재시작하지 않는다(§9).
 - Fake 모델이 아닌 실제 모델이라 결과는 도면마다 다르다. 알려진 오류는 #27.
 

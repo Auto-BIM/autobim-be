@@ -26,6 +26,17 @@ models:
 storage:
   # relative paths are resolved against the repo root. Override with AUTOBIM_DATA_DIR.
   data_dir: data/jobs
+  # SQLite database (autobim.db) and users' uploaded drawings (drawings/). Not cleaned by the
+  # job TTL. Override with AUTOBIM_USER_DIR.
+  user_dir: data/user
+
+database:
+  # SQLAlchemy URL. null = sqlite file <storage.user_dir>/autobim.db. Override with AUTOBIM_DATABASE_URL.
+  url: null
+
+auth:
+  # The signing secret comes only from AUTOBIM_JWT_SECRET (never this file).
+  access_token_minutes: 1440  # 24 hours; no refresh token
 
 limits:
   # POST /api/jobs rejects larger uploads with 413. 1 MB = 1024 * 1024 bytes.

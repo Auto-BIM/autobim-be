@@ -9,8 +9,13 @@ services:
       AUTOBIM_WALL_SEGMENTER: ${AUTOBIM_WALL_SEGMENTER:-fake}
       AUTOBIM_OPENING_DETECTOR: ${AUTOBIM_OPENING_DETECTOR:-fake}
       AUTOBIM_DIMENSION_READER: ${AUTOBIM_DIMENSION_READER:-fake}
+      AUTOBIM_USER_DIR: /data/user
+      # Empty: the login API answers 503 auth_disabled. Generate one with: openssl rand -hex 32
+      AUTOBIM_JWT_SECRET: ${AUTOBIM_JWT_SECRET:-}
     volumes:
       - jobs:/data/jobs
+      - user:/data/user
 
 volumes:
   jobs:
+  user:
