@@ -3,7 +3,7 @@
 병렬 worktree 작업용 이슈 목록이다. 이 문서가 각 이슈의 **범위와 완료 조건의 원본**이고, 진행 상황과 논의는 GitHub 이슈에서 한다.
 일정·담당·우선순위의 근거는 [project/ROADMAP.md](project/ROADMAP.md)다. 담당은 제안이며 킥오프에서 확정한다.
 
-- `#2`~`#7`: 처음 만든 이슈. `#10`~`#15`: 이 문서로 새로 만든 이슈다. 괄호 안의 `BE-N1`~`BE-N6`은 이슈를 만들기 전에 쓰던 키다([project/PROMPTS.md](project/PROMPTS.md) P0-2).
+- `#2`~`#7`: 처음 만든 이슈. `#10`~`#15`: 이 문서로 새로 만든 이슈다. 괄호 안의 `BE-N1`~`BE-N6`은 이슈를 만들기 전에 쓰던 키다([project/PROMPTS.md](project/PROMPTS.md) P0-2). `BE-N7`은 아직 이슈가 없다.
 - P0 = 없으면 시연 불가, P1 = 시연·보고서 품질, P2 = G3(11/29)에서 여유가 있을 때만.
 
 | 키 | 제목 | 등급 | 담당(제안) | 목표 | 선행 |
@@ -20,6 +20,7 @@
 | #15 (BE-N6) | 대체 데모 페이지 (조건부: M1에서 프론트 3D가 안 뜰 때만) | P1 | 조항민 | W11 | — |
 | #3 | DXF 입력 경로 | P2 | 조예준 | G3 결정 | — |
 | #4 | 작업 영속화 · 큐 분리 | P2 | — | G3 결정 | — |
+| BE-N7 | 로그인: 가입·로그인, 도면 보관 | 미정 | — | 미정 | — |
 
 **공통 규칙** ([AGENTS.md](../AGENTS.md) 참고)
 - 각 이슈는 "건드리는 폴더" 안에서만 작업한다.
@@ -299,3 +300,19 @@ GitHub: [#3](https://github.com/Auto-BIM/autobim-be/issues/3) — 범위·완료
 ## #4 작업 영속화 · 큐 분리 (P2)
 
 GitHub: [#4](https://github.com/Auto-BIM/autobim-be/issues/4) — 업로드 크기 제한은 #12 (BE-N3), 동시 실행 제한은 #13 (BE-N4)로 옮겼다. 나머지(영속 저장소, 프로세스 밖 워커, 리비전 보존 정책, 이력 API)는 P2다. 작업 TTL 정리는 #13이 만들고, #4는 그 정리가 영속 저장소에서도 동작하게 한다. 영속화 전까지 uvicorn 워커는 1개여야 한다.
+
+## BE-N7 로그인: 가입·로그인, 도면 보관
+
+GitHub: 이슈 없음
+
+**배경**: 사용자가 가입·로그인하고, 로그인한 사용자가 올린 도면 원본을 작업 TTL과 무관하게 보관한다. 로그인하지 않아도 지금처럼 업로드할 수 있다. 토큰은 JWT Bearer(24시간, refresh 없음)이고 서명 시크릿은 환경변수 `AUTOBIM_JWT_SECRET`으로만 받는다. DB는 SQLite이고 `storage.user_dir`(`AUTOBIM_USER_DIR`) 안에 `autobim.db`와 `drawings/`가 있다.
+
+**나눠서 진행**
+- [x] DB·인증 코어(`app/db/`, `app/auth/`, `app/drawings/`): #50
+- [ ] 계약 PR: 가입·로그인 API, 도면 API, `/api/jobs` 선택 인증. 앱 시작 시 DB 마이그레이션 자동 적용, 시크릿이 비어 있으면 로그인 API 503 `auth_disabled` (`feature/login-api`)
+- [ ] 배포: compose의 `user` 볼륨·`AUTOBIM_JWT_SECRET`, `deploy.sh` 경고, 런북의 시크릿·백업 절차 (`cd/login-deploy`)
+
+**나중에 할 일**
+- 로그인 시도 제한
+- 사용자별 도면 수·용량 상한
+- 변환 결과 영속화(`conversions` 테이블). #4와 함께 한다.

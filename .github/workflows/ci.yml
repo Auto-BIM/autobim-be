@@ -82,6 +82,7 @@ jobs:
           ln -sfn releases/empty "$RUNNER_TEMP/fe/current"
           sed -e "s#^MODELS_DIR=.*#MODELS_DIR=$RUNNER_TEMP/models#" \
               -e "s#^FE_DIR=.*#FE_DIR=$RUNNER_TEMP/fe#" deploy/.env.example > deploy/.env
+          echo "AUTOBIM_JWT_SECRET=$(openssl rand -hex 32)" >> deploy/.env
       - name: Start stack
         run: |
           $COMPOSE up -d --build
