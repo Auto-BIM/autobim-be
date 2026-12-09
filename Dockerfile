@@ -5,7 +5,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PIP_NO_CACHE_DIR=1 \
     PIP_DISABLE_PIP_VERSION_CHECK=1 \
     PYTHONPATH=/app \
-    AUTOBIM_DATA_DIR=/data/jobs
+    AUTOBIM_DATA_DIR=/data/jobs \
+    AUTOBIM_USER_DIR=/data/user
 
 WORKDIR /app
 
@@ -28,7 +29,7 @@ RUN for extra in $(echo "$EXTRAS" | tr ',' ' '); do \
 COPY app ./app
 COPY config ./config
 
-RUN useradd --create-home --uid 1000 autobim && mkdir -p /data/jobs && chown -R autobim /data
+RUN useradd --create-home --uid 1000 autobim && mkdir -p /data/jobs /data/user && chown -R autobim /data
 USER autobim
 
 EXPOSE 8000

@@ -349,7 +349,7 @@ def test_download_pin_covers_response_and_releases_on_failure(
     record = store.get(job["id"])
     expected = record.outputs[FileKind.glb].read_bytes()
     request = SimpleNamespace(app=client.app)
-    response = get_job_file(request, job["id"], FileKind.glb)
+    response = get_job_file(request, job["id"], FileKind.glb, None)  # anonymous
     now = store_module._now()
     monkeypatch.setattr(store_module, "_now", lambda: now + timedelta(hours=73))
     store.cleanup()  # Before FileResponse stats/opens the file.

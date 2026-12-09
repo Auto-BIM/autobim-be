@@ -120,3 +120,5 @@ def run_job(
             perf_counter() - started,
             exc_info=error_info,
         )
+        if record.deleted:  # its drawing was deleted while it ran
+            store.cleanup()

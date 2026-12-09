@@ -9,8 +9,13 @@ from typing import Annotated
 from fastapi import APIRouter, BackgroundTasks, File, HTTPException, Request, UploadFile, status
 from fastapi.responses import FileResponse
 from PIL import Image
+from sqlalchemy.orm import Session
+from starlette.concurrency import run_in_threadpool
 
+from app.auth.deps import DbSession, OptionalUser
 from app.core.config import LimitsSettings
+from app.db.models import User
+from app.drawings import service as drawings
 from app.jobs.download import JobFileResponse
 from app.jobs.runner import run_job_background
 from app.jobs.store import JobRecord, JobStore
@@ -28,7 +33,11 @@ MEDIA_TYPES = {
     FileKind.ifc: "application/x-step",
 }
 
-_404 = {404: {"model": ErrorResponse, "description": "Job not found"}}
+_404 = {404: {"model": ErrorResponse, "description": "Job not found (or owned by someone else)"}}
+_AUTH = {
+    401: {"model": ErrorResponse, "description": "A token was sent but it is invalid or expired"},
+    503: {"model": ErrorResponse, "description": "A token was sent but login is not configured"},
+}
 _409 = {409: {"model": ErrorResponse, "description": "Job is not in a state that allows this"}}
 
 
@@ -40,10 +49,21 @@ def _store(request: Request) -> JobStore:
     return request.app.state.store
 
 
-def _record(request: Request, job_id: str) -> JobRecord:
+def _visible(record: JobRecord | None, user: User | None) -> bool:
+    """Anonymous jobs are open to anyone with the ID; an owned job only to its owner."""
+    if record is None or record.deleted:
+        return False
+    return record.owner_id is None or (user is not None and record.owner_id == user.id)
+
+
+def _job_not_found(job_id: str) -> HTTPException:
+    return _error(404, "job_not_found", f"job {job_id!r} not found")
+
+
+def _record(request: Request, job_id: str, user: User | None) -> JobRecord:
     record = _store(request).get(job_id)
-    if record is None:
-        raise _error(404, "job_not_found", f"job {job_id!r} not found")
+    if not _visible(record, user):
+        raise _job_not_found(job_id)
     return record
 
 
@@ -80,7 +100,7 @@ def _image_too_large(size: str, limits: LimitsSettings) -> HTTPException:
     return _error(413, "image_too_large", f"image is {size}; the limit is {limits.max_pixels} px")
 
 
-def _schedule(request: Request, background: BackgroundTasks, job_id: str) -> None:
+def schedule_job(request: Request, background: BackgroundTasks, job_id: str) -> None:
     state = request.app.state
     background.add_task(run_job_background, state.store, job_id, state.models, state.settings)
 
@@ -90,6 +110,7 @@ def _schedule(request: Request, background: BackgroundTasks, job_id: str) -> Non
     status_code=status.HTTP_202_ACCEPTED,
     response_model=Job,
     responses={
+        **_AUTH,
         413: {"model": ErrorResponse, "description": "File or image too large"},
         415: {
             "model": ErrorResponse,
@@ -97,11 +118,17 @@ def _schedule(request: Request, background: BackgroundTasks, job_id: str) -> Non
         },
     },
     summary="Create a conversion job from an uploaded floor plan (image or .dxf)",
+    description=(
+        "Anonymous, or logged in with a Bearer token. When logged in, the upload is also kept "
+        "as a drawing (`Job.drawing_id`) and the job is visible only to its owner."
+    ),
 )
 async def create_job(
     request: Request,
     background: BackgroundTasks,
     file: Annotated[UploadFile, File(description="Floor plan image (png/jpg/...) or .dxf")],
+    user: OptionalUser,
+    session: DbSession,
 ) -> Job:
     source_type = _source_type(file)
     limits = request.app.state.settings.limits
@@ -115,14 +142,32 @@ async def create_job(
     job_input = JobInput(
         filename=file.filename or "upload", type=source_type, content_type=file.content_type
     )
-    job = _store(request).create(job_input, data)
-    _schedule(request, background, job.id)
+    if user is None:
+        job = _store(request).create(job_input, data)
+    else:
+        job = await run_in_threadpool(_create_owned_job, request, session, user, job_input, data)
+    schedule_job(request, background, job.id)
     return job
 
 
-@router.get("/{job_id}", response_model=Job, responses=_404, summary="Get job status and Plan")
-def get_job(request: Request, job_id: str) -> Job:
-    return _record(request, job_id).job
+def _create_owned_job(
+    request: Request, session: Session, user: User, job_input: JobInput, data: bytes
+) -> Job:
+    drawing = drawings.save_drawing(
+        session, request.app.state.settings.drawings_dir, user,
+        filename=job_input.filename, source_type=job_input.type.value,
+        content_type=job_input.content_type, data=data,
+    )
+    job = _store(request).create(job_input, data, owner_id=user.id, drawing_id=drawing.id)
+    drawings.set_latest_job(session, drawing, job.id)
+    return job
+
+
+@router.get(
+    "/{job_id}", response_model=Job, responses={**_404, **_AUTH}, summary="Get job status and Plan"
+)
+def get_job(request: Request, job_id: str, user: OptionalUser) -> Job:
+    return _record(request, job_id, user).job
 
 
 @router.post(
@@ -132,14 +177,19 @@ def get_job(request: Request, job_id: str) -> Job:
     responses={
         **_404,
         **_409,
+        **_AUTH,
         400: {"model": ErrorResponse, "description": "Supplement references unknown elements"},
     },
     summary="Submit user corrections and regenerate (increments revision)",
 )
 def supplement_job(
-    request: Request, background: BackgroundTasks, job_id: str, body: SupplementRequest
+    request: Request,
+    background: BackgroundTasks,
+    job_id: str,
+    body: SupplementRequest,
+    user: OptionalUser,
 ) -> Job:
-    record = _record(request, job_id)
+    record = _record(request, job_id, user)
     if record.job.status in (JobStatus.queued, JobStatus.running):
         raise _error(409, "job_busy", f"job is {record.job.status.value}; retry when it finishes")
     if record.job.plan is None or record.base_plan is None:
@@ -149,7 +199,7 @@ def supplement_job(
     except SupplementError as exc:
         raise _error(400, exc.code, exc.message) from exc
     job = _store(request).add_supplement(job_id, body, removed=replay.removed)
-    _schedule(request, background, job_id)
+    schedule_job(request, background, job_id)
     return job
 
 
@@ -159,6 +209,7 @@ def supplement_job(
     responses={
         404: {"model": ErrorResponse, "description": "Job or output file not found"},
         **_409,
+        **_AUTH,
         200: {
             "description": "The requested output file",
             "content": {media: {} for media in MEDIA_TYPES.values()},
@@ -166,12 +217,14 @@ def supplement_job(
     },
     summary="Download an output file (dxf | glb | json | ifc)",
 )
-def get_job_file(request: Request, job_id: str, kind: FileKind) -> FileResponse:
+def get_job_file(request: Request, job_id: str, kind: FileKind, user: OptionalUser) -> FileResponse:
     store = _store(request)
     record = store.acquire_download(job_id)
     if record is None:
-        raise _error(404, "job_not_found", f"job {job_id!r} not found")
+        raise _job_not_found(job_id)
     try:
+        if not _visible(record, user):
+            raise _job_not_found(job_id)
         path = record.outputs.get(kind)  # last successful revision, even while regenerating
         if path is None and record.outputs:  # a result exists but lacks this kind (e.g. IFC export failed)
             raise _error(404, "file_not_found", f"output {kind.value!r} was not produced")
