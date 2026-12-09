@@ -11,7 +11,8 @@ services:
         EXTRAS: ${EXTRAS:-}            # real path: seg (onnxruntime etc., issue #5)
     image: autobim-be:prod
     restart: unless-stopped
-    # One worker only: the job store is in memory, a second worker would 404 on lookups.
+    # One worker only: the job store is in memory, a second worker would 404 on lookups. The
+    # account database is SQLite (one writer at a time), so it also wants a single process.
     command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "1"]
     environment:
       AUTOBIM_WALL_SEGMENTER: ${AUTOBIM_WALL_SEGMENTER:-fake}
@@ -21,8 +22,13 @@ services:
       AUTOBIM_SEG_BUNDLE: /models/current
       AUTOBIM_SEG_THREADS: "2"
       PYTHONPATH: /app:/models/current/pkg
+      # SQLite database (autobim.db) and users' drawings; not cleaned by the job TTL
+      AUTOBIM_USER_DIR: /data/user
+      # Empty: the app starts, but the login API answers 503 auth_disabled (anonymous uploads work)
+      AUTOBIM_JWT_SECRET: ${AUTOBIM_JWT_SECRET:-}
     volumes:
       - jobs:/data/jobs
+      - user:/data/user
       - ${MODELS_DIR:-/opt/autobim/models}:/models:ro
     expose: ["8000"]
     mem_limit: 6g
@@ -44,5 +50,6 @@ services:
 
 volumes:
   jobs: {}
+  user: {}
   caddy_data: {}
   caddy_config: {}
