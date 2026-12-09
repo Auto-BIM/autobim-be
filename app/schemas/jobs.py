@@ -69,6 +69,10 @@ class Job(_Model):
     created_at: datetime
     updated_at: datetime
     input: JobInput
+    drawing_id: str | None = Field(
+        default=None,
+        description="Saved drawing this job converts; set only for jobs created while logged in",
+    )
     plan: Plan | None = Field(default=None, description="Plan of `result_revision`")
     error: JobError | None = Field(default=None, description="Why the latest revision failed")
     files: dict[FileKind, str] = Field(

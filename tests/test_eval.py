@@ -217,7 +217,9 @@ def live_server(tmp_path):
     sock.bind(("127.0.0.1", 0))
     port = sock.getsockname()[1]
     sock.close()
-    settings = Settings(storage=StorageSettings(data_dir=str(tmp_path / "jobs")))
+    settings = Settings(
+        storage=StorageSettings(data_dir=str(tmp_path / "jobs"), user_dir=str(tmp_path / "user"))
+    )
     server = uvicorn.Server(uvicorn.Config(create_app(settings), port=port, log_level="warning"))
     thread = threading.Thread(target=server.run, daemon=True)
     thread.start()

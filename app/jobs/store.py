@@ -41,6 +41,8 @@ class JobRecord:
     base_plan: Plan | None = None  # first recognition result; supplements replay onto it
     outputs: dict[FileKind, Path] = field(default_factory=dict)  # of job.result_revision
     downloads: int = 0  # active responses; TTL cleanup must wait for them
+    owner_id: int | None = None  # users.id; None = anonymous job, visible to anyone with its ID
+    drawing_id: str | None = None  # the owner's saved drawing this job converts
 
 
 def _now() -> datetime:
@@ -106,7 +108,14 @@ class JobStore:
                     continue
                 self._records.pop(folder.name, None)
 
-    def create(self, job_input: JobInput, data: bytes) -> Job:
+    def create(
+        self,
+        job_input: JobInput,
+        data: bytes,
+        *,
+        owner_id: int | None = None,
+        drawing_id: str | None = None,
+    ) -> Job:
         self.cleanup()
         with self._lock:
             job_id = uuid.uuid4().hex
@@ -123,8 +132,12 @@ class JobStore:
                 created_at=now,
                 updated_at=now,
                 input=job_input,
+                drawing_id=drawing_id,
             )
-            self._records[job_id] = JobRecord(job=job, dir=job_dir, input_path=input_path)
+            self._records[job_id] = JobRecord(
+                job=job, dir=job_dir, input_path=input_path,
+                owner_id=owner_id, drawing_id=drawing_id,
+            )
         return job
 
     def get(self, job_id: str) -> JobRecord | None:

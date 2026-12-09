@@ -164,7 +164,7 @@ def test_replay_jobs_api(replay_pack, tmp_path, variant):
             wall_segmenter="replay", opening_detector="replay", dimension_reader="none",
             replay={"pack_dir": str(pack), "variant": variant},
         ),
-        storage=StorageSettings(data_dir=str(tmp_path / "jobs")),
+        storage=StorageSettings(data_dir=str(tmp_path / "jobs"), user_dir=str(tmp_path / "user")),
     )
     with TestClient(create_app(settings)) as client:
         for data, _, _ in samples:
@@ -191,7 +191,7 @@ def test_replay_jobs_api(replay_pack, tmp_path, variant):
 def test_replay_rejects_fake_dimensions_at_startup(tmp_path, wall, opening):
     settings = Settings(
         models=ModelSettings(wall_segmenter=wall, opening_detector=opening),
-        storage=StorageSettings(data_dir=str(tmp_path / "jobs")),
+        storage=StorageSettings(data_dir=str(tmp_path / "jobs"), user_dir=str(tmp_path / "user")),
     )
     with pytest.raises(ValueError, match="dimension_reader='fake'.*dimension_reader='none'"):
         create_app(settings)
@@ -207,7 +207,7 @@ def test_replay_missing_variant_directory_fails_at_startup(replay_pack, tmp_path
             wall_segmenter="replay", opening_detector="replay", dimension_reader="none",
             replay={"pack_dir": str(pack)},
         ),
-        storage=StorageSettings(data_dir=str(tmp_path / "jobs")),
+        storage=StorageSettings(data_dir=str(tmp_path / "jobs"), user_dir=str(tmp_path / "user")),
     )
     with pytest.raises(ValueError, match="variant directory missing") as error:
         create_app(settings)
@@ -600,7 +600,7 @@ def test_seg_for_one_role_only(fake_autobim_seg, bundle):
 def test_health_shows_bundle_name(fake_autobim_seg, tmp_path):
     bundle = _write_bundle(tmp_path / "seg-v7", name="seg-v7")
     settings = Settings(
-        models=_seg_settings(bundle), storage=StorageSettings(data_dir=str(tmp_path / "jobs"))
+        models=_seg_settings(bundle), storage=StorageSettings(data_dir=str(tmp_path / "jobs"), user_dir=str(tmp_path / "user"))
     )
     body = TestClient(create_app(settings)).get("/health").json()
     assert body["model"] == "seg-v7"
@@ -612,7 +612,7 @@ def test_seg_without_bundle_dir_fails_at_startup(fake_autobim_seg, tmp_path):
         create_app(
             Settings(
                 models=ModelSettings(wall_segmenter="seg"),
-                storage=StorageSettings(data_dir=str(tmp_path / "jobs")),
+                storage=StorageSettings(data_dir=str(tmp_path / "jobs"), user_dir=str(tmp_path / "user")),
             )
         )
 
@@ -665,7 +665,7 @@ def test_default_app_does_not_import_heavy_modules():
         assert Path(app.__file__).resolve().is_relative_to(Path({str(root)!r})), app.__file__
         from app.core.config import ModelSettings, Settings, StorageSettings
         from app.main import create_app
-        create_app(Settings(models=ModelSettings(), storage=StorageSettings(data_dir=tempfile.mkdtemp())))
+        create_app(Settings(models=ModelSettings(), storage=StorageSettings(data_dir=tempfile.mkdtemp(), user_dir=tempfile.mkdtemp())))
         heavy = [m for m in ("autobim_seg", "onnxruntime", "torch", "cv2") if m in sys.modules]
         assert not heavy, heavy
         """
