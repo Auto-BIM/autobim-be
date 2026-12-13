@@ -1,6 +1,16 @@
 # autobim-be
 
-Auto-BIM 백엔드. 2D 평면도(이미지 또는 DXF)를 중간 표현 **Plan**(mm)으로 바꾸고, 그로부터 웹 3D 뷰어용 `.glb`, 벽별 블록 `.dxf`, JSON을 만든다.
+Auto-BIM 백엔드. 2D 평면도(이미지 또는 DXF)를 중간 표현 **Plan**(mm)으로 바꾸고, 그로부터 웹 3D 뷰어용 `.glb`, SketchUp 객체 편집용 `.ifc`, 벽별 블록 `.dxf`, JSON을 만든다.
+
+> 📖 **처음 오셨다면 [프로젝트 위키](https://github.com/Auto-BIM/autobim-be/wiki)부터 보세요.** 프로젝트 소개, 사용법, 시스템 구조, 평가 결과, 결정 기록, 팀 정보가 15쪽에 정리되어 있습니다. 이 README는 백엔드 코드를 돌리고 고치는 사람을 위한 안내입니다.
+>
+> | 알고 싶은 것 | 위키 |
+> |---|---|
+> | 무엇을 하는 프로젝트인지 | [프로젝트 배경과 목표](https://github.com/Auto-BIM/autobim-be/wiki/01-%ED%94%84%EB%A1%9C%EC%A0%9D%ED%8A%B8-%EB%B0%B0%EA%B2%BD%EA%B3%BC-%EB%AA%A9%ED%91%9C) |
+> | 웹에서 써 보기 | [사용법](https://github.com/Auto-BIM/autobim-be/wiki/02-%EC%82%AC%EC%9A%A9%EB%B2%95) · 서비스 https://autobim-fe.vercel.app |
+> | 세 저장소가 어떻게 이어지는지 | [시스템 구조](https://github.com/Auto-BIM/autobim-be/wiki/04-%EC%8B%9C%EC%8A%A4%ED%85%9C-%EA%B5%AC%EC%A1%B0) |
+> | 성능 수치와 한계 | [평가 방법과 결과](https://github.com/Auto-BIM/autobim-be/wiki/09-%ED%8F%89%EA%B0%80-%EB%B0%A9%EB%B2%95%EA%B3%BC-%EA%B2%B0%EA%B3%BC) · [한계와 향후 과제](https://github.com/Auto-BIM/autobim-be/wiki/11-%ED%95%9C%EA%B3%84%EC%99%80-%ED%96%A5%ED%9B%84-%EA%B3%BC%EC%A0%9C) |
+> | API 요약 | [API](https://github.com/Auto-BIM/autobim-be/wiki/13-API) (원본 계약은 아래 `docs/api.md`) |
 
 - 설계: [docs/design.md](docs/design.md)
 - API: [docs/api.md](docs/api.md) · [docs/openapi.json](docs/openapi.json)
@@ -10,8 +20,7 @@ Auto-BIM 백엔드. 2D 평면도(이미지 또는 DXF)를 중간 표현 **Plan**
 - 인식 알고리즘: [docs/recognition.md](docs/recognition.md) · OCI 배포: [docs/deploy-oci.md](docs/deploy-oci.md)
 - 에이전트/기여 규칙: [AGENTS.md](AGENTS.md) ([CLAUDE.md](CLAUDE.md)는 AGENTS.md를 불러옴)
 
-> 현재 상태: 인식 모델은 **Fake**(고정 결과)만 동작한다. 실제 모델은 `autobim-model`이 만드는 모델 번들을 `seg` 어댑터(이슈 #5)로 붙일 예정이다. DXF 입력은 자리만 있다(P2).
-> 벽 접합부 처리가 아직 없어서 glb/dxf 모서리가 맞지 않는다(이슈 #2). 실제 마스크용 인식 v1은 #10 (BE-N1)([docs/recognition.md](docs/recognition.md)).
+> 현재 상태(API 0.4.0): 서버는 실제 모델 `seg-v1`(모델 번들 + `seg` 어댑터)과 인식 v1([docs/recognition.md](docs/recognition.md))로 동작한다. 이미지·DXF 입력, L·T·+ 접합부와 벽 교차, `.glb`·`.ifc`·`.dxf`·`.json` 출력, 보충 입력, 로그인·내 도면을 지원한다. 로컬 기본값은 아래처럼 **Fake** 모델(고정 결과)이다.
 
 ## 로컬 실행
 
@@ -70,6 +79,7 @@ curl -s -H 'Content-Type: application/json' \
 curl -s -o model.glb http://127.0.0.1:8000/api/jobs/<JOB>/files/glb
 curl -s -o model.dxf http://127.0.0.1:8000/api/jobs/<JOB>/files/dxf
 curl -s -o plan.json http://127.0.0.1:8000/api/jobs/<JOB>/files/json
+curl -s -o model.ifc http://127.0.0.1:8000/api/jobs/<JOB>/files/ifc
 ```
 
 ## 설정
